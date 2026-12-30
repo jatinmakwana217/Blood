@@ -438,9 +438,20 @@ fun BloodBrowserRoot(viewModel: BrowserViewModel) {
         )
     }
 
-    // Native fullscreen HTML5 video overlay
+    // Native fullscreen HTML5 video overlay with immersive system bar handling
     val fsView = fullscreenVideoView
     if (fsView != null) {
+        val view = androidx.compose.ui.platform.LocalView.current
+        androidx.compose.runtime.DisposableEffect(Unit) {
+            val window = (view.context as? android.app.Activity)?.window
+            val controller = window?.let { androidx.core.view.WindowCompat.getInsetsController(it, view) }
+            controller?.systemBarsBehavior =
+                androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller?.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            onDispose {
+                controller?.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            }
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()

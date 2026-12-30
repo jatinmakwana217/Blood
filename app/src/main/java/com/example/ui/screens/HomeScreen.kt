@@ -413,10 +413,9 @@ private fun HeroBannerCard(isIncognito: Boolean) {
             color = if (isIncognito) IncognitoViolet.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant,
         ),
         modifier = Modifier
-            .fillMaxWidth()
-            .aspectRatio(16f / 7.6f),
+            .fillMaxWidth(),
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(modifier = Modifier.fillMaxWidth()) {
             if (!isIncognito) {
                 AsyncImage(
                     model = R.drawable.img_blood_hero_1798625586284,
@@ -424,12 +423,12 @@ private fun HeroBannerCard(isIncognito: Boolean) {
                     placeholder = previewPainter,
                     error = previewPainter,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.matchParentSize(),
                 )
             }
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .matchParentSize()
                     .background(
                         Brush.horizontalGradient(
                             colors = if (isIncognito) {
@@ -446,8 +445,9 @@ private fun HeroBannerCard(isIncognito: Boolean) {
             )
             Column(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 20.dp, vertical = 18.dp),
+                    .fillMaxWidth()
+                    .height(172.dp)
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
                 verticalArrangement = Arrangement.SpaceBetween,
             ) {
                 Surface(

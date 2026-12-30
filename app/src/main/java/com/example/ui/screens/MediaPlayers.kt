@@ -86,28 +86,29 @@ fun InAppVideoPlayer(
     onOpenExternal: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
-    var mediaPlayerRef by remember { mutableStateOf<MediaPlayer?>(null) }
-    var isPlaying by remember { mutableStateOf(true) }
-    var isBuffering by remember { mutableStateOf(true) }
-    var isMuted by remember { mutableStateOf(false) }
-    var durationMs by remember { mutableIntStateOf(0) }
-    var positionMs by remember { mutableIntStateOf(0) }
-    var errorText by remember { mutableStateOf<String?>(null) }
-    var speedIndex by remember { mutableIntStateOf(1) }
+    var videoViewRef by remember(uriString) { mutableStateOf<VideoView?>(null) }
+    var mediaPlayerRef by remember(uriString) { mutableStateOf<MediaPlayer?>(null) }
+    var isPlaying by remember(uriString) { mutableStateOf(true) }
+    var isBuffering by remember(uriString) { mutableStateOf(true) }
+    var isMuted by remember(uriString) { mutableStateOf(false) }
+    var isSeeking by remember(uriString) { mutableStateOf(false) }
+    var durationMs by remember(uriString) { mutableIntStateOf(0) }
+    var positionMs by remember(uriString) { mutableIntStateOf(0) }
+    var errorText by remember(uriString) { mutableStateOf<String?>(null) }
+    var speedIndex by remember(uriString) { mutableIntStateOf(1) }
     val speeds = remember { listOf(0.5f, 1.0f, 1.25f, 1.5f, 2.0f) }
 
-    LaunchedEffect(videoViewRef, isPlaying) {
+    LaunchedEffect(videoViewRef, isPlaying, isSeeking) {
         while (true) {
             val wv = videoViewRef
-            if (wv != null && durationMs > 0) {
+            if (wv != null && durationMs > 0 && !isSeeking) {
                 runCatching { positionMs = wv.currentPosition }
             }
             delay(250)
         }
     }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(uriString) {
         onDispose {
             runCatching { videoViewRef?.stopPlayback() }
             mediaPlayerRef = null
@@ -142,45 +143,47 @@ fun InAppVideoPlayer(
                     onOpenExternal = onOpenExternal,
                 )
             } else {
-                AndroidView(
-                    factory = { ctx ->
-                        VideoView(ctx).apply {
-                            keepScreenOn = true
-                            layoutParams = FrameLayout.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                            )
-                            setOnPreparedListener { mp ->
-                                mediaPlayerRef = mp
-                                durationMs = mp.duration.coerceAtLeast(0)
-                                isBuffering = false
-                                mp.isLooping = false
-                                mp.setVolume(if (isMuted) 0f else 1f, if (isMuted) 0f else 1f)
-                                start()
-                                isPlaying = true
+                androidx.compose.runtime.key(uriString) {
+                    AndroidView(
+                        factory = { ctx ->
+                            VideoView(ctx).apply {
+                                keepScreenOn = true
+                                layoutParams = FrameLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                )
+                                setOnPreparedListener { mp ->
+                                    mediaPlayerRef = mp
+                                    durationMs = mp.duration.coerceAtLeast(0)
+                                    isBuffering = false
+                                    mp.isLooping = false
+                                    mp.setVolume(if (isMuted) 0f else 1f, if (isMuted) 0f else 1f)
+                                    start()
+                                    isPlaying = true
+                                }
+                                setOnCompletionListener {
+                                    isPlaying = false
+                                    positionMs = durationMs
+                                }
+                                setOnInfoListener { _, what, _ ->
+                                    if (what == MediaPlayer.MEDIA_INFO_BUFFERING_START) isBuffering = true
+                                    if (what == MediaPlayer.MEDIA_INFO_BUFFERING_END) isBuffering = false
+                                    false
+                                }
+                                setOnErrorListener { _, _, _ ->
+                                    isBuffering = false
+                                    errorText = "This video codec or stream could not be decoded natively. Tap below to open in an external player."
+                                    true
+                                }
+                                setVideoURI(Uri.parse(uriString))
+                                videoViewRef = this
                             }
-                            setOnCompletionListener {
-                                isPlaying = false
-                                positionMs = durationMs
-                            }
-                            setOnInfoListener { _, what, _ ->
-                                if (what == MediaPlayer.MEDIA_INFO_BUFFERING_START) isBuffering = true
-                                if (what == MediaPlayer.MEDIA_INFO_BUFFERING_END) isBuffering = false
-                                false
-                            }
-                            setOnErrorListener { _, _, _ ->
-                                isBuffering = false
-                                errorText = "This video codec or stream could not be decoded natively. Tap below to open in an external player."
-                                true
-                            }
-                            setVideoURI(Uri.parse(uriString))
-                            videoViewRef = this
-                        }
-                    },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .testTag("video_player_surface"),
-                )
+                        },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("video_player_surface"),
+                    )
+                }
                 if (isBuffering) {
                     CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                 }
@@ -199,10 +202,14 @@ fun InAppVideoPlayer(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Slider(
-                    value = if (durationMs > 0) positionMs.toFloat() else 0f,
+                    value = if (durationMs > 0) positionMs.toFloat().coerceIn(0f, durationMs.toFloat()) else 0f,
                     onValueChange = { pos ->
+                        isSeeking = true
                         positionMs = pos.toInt()
+                    },
+                    onValueChangeFinished = {
                         videoViewRef?.seekTo(positionMs)
+                        isSeeking = false
                     },
                     valueRange = 0f..durationMs.coerceAtLeast(1).toFloat(),
                     colors = SliderDefaults.colors(
@@ -349,8 +356,10 @@ fun InAppPhotoViewer(
                     val nextScale = (scale * zoom).coerceIn(1f, 5f)
                     scale = nextScale
                     if (nextScale > 1f) {
-                        offsetX += pan.x
-                        offsetY += pan.y
+                        val maxX = size.width * (nextScale - 1f) / 2f
+                        val maxY = size.height * (nextScale - 1f) / 2f
+                        offsetX = (offsetX + pan.x).coerceIn(-maxX, maxX)
+                        offsetY = (offsetY + pan.y).coerceIn(-maxY, maxY)
                     } else {
                         offsetX = 0f
                         offsetY = 0f
@@ -418,11 +427,12 @@ fun InAppAudioPlayer(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    var mediaPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
-    var isPlaying by remember { mutableStateOf(false) }
-    var durationMs by remember { mutableIntStateOf(0) }
-    var positionMs by remember { mutableIntStateOf(0) }
-    var errorText by remember { mutableStateOf<String?>(null) }
+    var mediaPlayer by remember(uriString) { mutableStateOf<MediaPlayer?>(null) }
+    var isPlaying by remember(uriString) { mutableStateOf(false) }
+    var isSeeking by remember(uriString) { mutableStateOf(false) }
+    var durationMs by remember(uriString) { mutableIntStateOf(0) }
+    var positionMs by remember(uriString) { mutableIntStateOf(0) }
+    var errorText by remember(uriString) { mutableStateOf<String?>(null) }
 
     DisposableEffect(uriString) {
         val player = MediaPlayer()
@@ -455,10 +465,10 @@ fun InAppAudioPlayer(
         }
     }
 
-    LaunchedEffect(mediaPlayer, isPlaying) {
+    LaunchedEffect(mediaPlayer, isPlaying, isSeeking) {
         while (true) {
             val mp = mediaPlayer
-            if (mp != null && isPlaying) {
+            if (mp != null && isPlaying && !isSeeking) {
                 runCatching { positionMs = mp.currentPosition }
             }
             delay(250)
@@ -507,10 +517,14 @@ fun InAppAudioPlayer(
                     )
                     Column(modifier = Modifier.fillMaxWidth()) {
                         Slider(
-                            value = if (durationMs > 0) positionMs.toFloat() else 0f,
+                            value = if (durationMs > 0) positionMs.toFloat().coerceIn(0f, durationMs.toFloat()) else 0f,
                             onValueChange = { pos ->
+                                isSeeking = true
                                 positionMs = pos.toInt()
+                            },
+                            onValueChangeFinished = {
                                 mediaPlayer?.seekTo(positionMs)
+                                isSeeking = false
                             },
                             valueRange = 0f..durationMs.coerceAtLeast(1).toFloat(),
                             modifier = Modifier.testTag("audio_seek_slider"),
@@ -603,9 +617,17 @@ fun InAppPdfViewer(
         }
     }
 
+    var isRendererClosed by remember(pdfState) { mutableStateOf(false) }
+
     DisposableEffect(pdfState) {
         onDispose {
-            runCatching { pdfState?.first?.close() }
+            isRendererClosed = true
+            val renderer = pdfState?.first
+            if (renderer != null) {
+                synchronized(renderer) {
+                    runCatching { renderer.close() }
+                }
+            }
             runCatching { pdfState?.second?.close() }
         }
     }
@@ -645,7 +667,12 @@ fun InAppPdfViewer(
                     )
                 }
                 items(pageCount) { index ->
-                    PdfPageCard(renderer = renderer, pageIndex = index, totalPages = pageCount)
+                    PdfPageCard(
+                        renderer = renderer,
+                        pageIndex = index,
+                        totalPages = pageCount,
+                        isClosed = { isRendererClosed },
+                    )
                 }
             }
         }
@@ -653,11 +680,17 @@ fun InAppPdfViewer(
 }
 
 @Composable
-private fun PdfPageCard(renderer: PdfRenderer, pageIndex: Int, totalPages: Int) {
+private fun PdfPageCard(
+    renderer: PdfRenderer,
+    pageIndex: Int,
+    totalPages: Int,
+    isClosed: () -> Boolean,
+) {
     val pageBitmap by produceState<Bitmap?>(initialValue = null, renderer, pageIndex) {
         value = withContext(Dispatchers.IO) {
             runCatching {
                 synchronized(renderer) {
+                    if (isClosed()) return@synchronized null
                     val page = renderer.openPage(pageIndex)
                     val targetWidth = 1080
                     val scale = targetWidth.toFloat() / page.width.coerceAtLeast(1)

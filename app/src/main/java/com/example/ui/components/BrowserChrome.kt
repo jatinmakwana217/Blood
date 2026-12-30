@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -107,12 +108,18 @@ fun BrowserTopBar(
     val focusManager = LocalFocusManager.current
     val focusRequester = remember { FocusRequester() }
     var isEditing by remember { mutableStateOf(false) }
-    var textValue by remember(tab.id, tab.url) { mutableStateOf(tab.url) }
+    var textValue by remember(tab.id) { mutableStateOf(tab.url) }
 
-    LaunchedEffect(tab.url, isEditing) {
+    LaunchedEffect(tab.id, tab.url, isEditing) {
         if (!isEditing) {
             textValue = tab.url
         }
+    }
+
+    BackHandler(enabled = isEditing) {
+        isEditing = false
+        textValue = tab.url
+        focusManager.clearFocus()
     }
 
     val quickCmds = listOf("md ", "html ", "json ", "text ", "video", "photo", "file", "pdf", "shot", "incognito", "net")

@@ -126,18 +126,38 @@ class BrowserViewModel(
     private val loadStartTimes = ConcurrentHashMap<String, Long>()
     private val pendingModes = ConcurrentHashMap<String, OutputMode>()
     private val pendingLocalHtml = ConcurrentHashMap<String, String>()
+    private val pendingNetworkLogs = ConcurrentHashMap<String, MutableList<NetworkLogEntry>>()
+    private val pendingRequestDeltas = ConcurrentHashMap<String, Pair<Int, Int>>()
+    private val lastFlushTimeMs = ConcurrentHashMap<String, Long>()
+    private val lastRecordedUrlByTab = ConcurrentHashMap<String, String>()
+    private var lastAppliedSettings: BrowserSettings? = null
 
     init {
-        // Sync live settings changes to all active WebViews
+        // Sync live settings changes to all active WebViews only when settings actually change
         viewModelScope.launch {
             settings.collect { currentSettings ->
+                val prev = lastAppliedSettings
+                lastAppliedSettings = currentSettings
+                if (prev == currentSettings) return@collect
                 webViews.forEach { (tabId, webView) ->
                     val tab = _tabs.value.find { it.id == tabId }
-                    applySettingsToWebView(webView, currentSettings, tab?.desktopMode ?: false, tab?.isIncognito ?: false)
-                    webView.evaluateJavascript(
-                        PageExtractors.buildDarkCssScript(currentSettings.forceDarkWebPages),
-                        null,
-                    )
+                    if (prev == null ||
+                        prev.javaScriptEnabled != currentSettings.javaScriptEnabled ||
+                        prev.blockThirdPartyCookies != currentSettings.blockThirdPartyCookies
+                    ) {
+                        applySettingsToWebView(
+                            webView,
+                            currentSettings,
+                            tab?.desktopMode ?: false,
+                            tab?.isIncognito ?: false,
+                        )
+                    }
+                    if (prev == null || prev.forceDarkWebPages != currentSettings.forceDarkWebPages) {
+                        webView.evaluateJavascript(
+                            PageExtractors.buildDarkCssScript(currentSettings.forceDarkWebPages),
+                            null,
+                        )
+                    }
                 }
             }
         }
@@ -149,7 +169,8 @@ class BrowserViewModel(
 
     fun getOrCreateWebView(context: Context, tab: BrowserTab): WebView {
         webViews[tab.id]?.let { existing ->
-            (existing.parent as? ViewGroup)?.removeView(existing)
+            // Do NOT detach from current parent here; AndroidView.update handles reparenting
+            // only when the container actually changes (prevents flicker & lost gestures).
             return existing
         }
         val activityContext = findActivity(context) ?: context.applicationContext
@@ -221,6 +242,7 @@ class BrowserViewModel(
                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                     val startedUrl = url ?: return
                     loadStartTimes[tabId] = System.currentTimeMillis()
+                    clearPendingNetworkBuffers(tabId)
                     updateTab(tabId) {
                         it.copy(
                             url = startedUrl,
@@ -245,6 +267,8 @@ class BrowserViewModel(
                     val loadMs = (System.currentTimeMillis() - startTime).coerceAtLeast(1L)
                     val pageTitle = wv.title?.takeIf { it.isNotBlank() } ?: finishedUrl
 
+                    flushNetworkLogs(tabId, force = true)
+
                     updateTab(tabId) { tab ->
                         tab.copy(
                             url = finishedUrl,
@@ -261,7 +285,9 @@ class BrowserViewModel(
                     }
 
                     val tab = _tabs.value.find { it.id == tabId }
-                    if (tab != null && !tab.isIncognito) {
+                    val lastRecorded = lastRecordedUrlByTab[tabId]
+                    if (tab != null && !tab.isIncognito && lastRecorded != finishedUrl) {
+                        lastRecordedUrlByTab[tabId] = finishedUrl
                         viewModelScope.launch {
                             repository.recordVisit(finishedUrl, pageTitle)
                         }
@@ -403,17 +429,43 @@ class BrowserViewModel(
     }
 
     private fun recordNetworkEntry(tabId: String, entry: NetworkLogEntry) {
+        val list = pendingNetworkLogs.getOrPut(tabId) { mutableListOf() }
+        synchronized(list) {
+            list.add(0, entry)
+            if (list.size > 120) list.removeAt(list.lastIndex)
+        }
+        pendingRequestDeltas.compute(tabId) { _, prev ->
+            val total = (prev?.first ?: 0) + 1
+            val blocked = (prev?.second ?: 0) + (if (entry.blocked) 1 else 0)
+            total to blocked
+        }
+        flushNetworkLogs(tabId, force = false)
+    }
+
+    private fun flushNetworkLogs(tabId: String, force: Boolean) {
+        val now = System.currentTimeMillis()
+        val last = lastFlushTimeMs[tabId] ?: 0L
+        if (!force && now - last < 300L) return
+        val delta = pendingRequestDeltas.remove(tabId) ?: return
+        val snapshot = pendingNetworkLogs[tabId]?.let { list ->
+            synchronized(list) { list.toList() }
+        } ?: return
+        lastFlushTimeMs[tabId] = now
         updateTab(tabId) { tab ->
-            val updatedLogs = (listOf(entry) + tab.networkLogs).take(120)
-            val blockedDelta = if (entry.blocked) 1 else 0
             tab.copy(
-                networkLogs = updatedLogs,
+                networkLogs = snapshot,
                 telemetry = tab.telemetry.copy(
-                    totalRequests = tab.telemetry.totalRequests + 1,
-                    blockedCount = tab.telemetry.blockedCount + blockedDelta,
+                    totalRequests = tab.telemetry.totalRequests + delta.first,
+                    blockedCount = tab.telemetry.blockedCount + delta.second,
                 ),
             )
         }
+    }
+
+    private fun clearPendingNetworkBuffers(tabId: String) {
+        pendingNetworkLogs.remove(tabId)
+        pendingRequestDeltas.remove(tabId)
+        lastFlushTimeMs.remove(tabId)
     }
 
     fun submitOmnibox(rawInput: String, context: Context) {
@@ -606,6 +658,8 @@ class BrowserViewModel(
         loadStartTimes.remove(tabId)
         pendingModes.remove(tabId)
         pendingLocalHtml.remove(tabId)
+        clearPendingNetworkBuffers(tabId)
+        lastRecordedUrlByTab.remove(tabId)
 
         val remaining = _tabs.value.filterNot { it.id == tabId }
         if (remaining.isEmpty()) {
@@ -630,6 +684,10 @@ class BrowserViewModel(
         loadStartTimes.clear()
         pendingModes.clear()
         pendingLocalHtml.clear()
+        pendingNetworkLogs.clear()
+        pendingRequestDeltas.clear()
+        lastFlushTimeMs.clear()
+        lastRecordedUrlByTab.clear()
         val fresh = BrowserTab(desktopMode = settings.value.defaultDesktopMode)
         _tabs.value = listOf(fresh)
         _activeTabId.value = fresh.id
