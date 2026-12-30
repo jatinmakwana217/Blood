@@ -1,0 +1,6 @@
+{
+  "name": "Blood Browser",
+  "description": "Fast, lightweight Android web browser with live HTML, Markdown, JSON, reader text, screenshot, PDF export, and tracker shield.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
