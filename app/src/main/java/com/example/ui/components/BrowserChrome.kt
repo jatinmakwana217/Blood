@@ -23,13 +23,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.outlined.Api
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DesktopWindows
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FindInPage
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.History
@@ -39,13 +46,23 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.Radar
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Screenshot
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Source
+import androidx.compose.material.icons.outlined.StopCircle
+import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.outlined.Translate
+import androidx.compose.material.icons.outlined.VerifiedUser
+import androidx.compose.material.icons.outlined.VerticalAlignBottom
+import androidx.compose.material.icons.outlined.VerticalAlignTop
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.outlined.VolumeUp
+import androidx.compose.material.icons.outlined.ZoomIn
+import androidx.compose.material.icons.outlined.ZoomOut
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
@@ -122,7 +139,11 @@ fun BrowserTopBar(
         focusManager.clearFocus()
     }
 
-    val quickCmds = listOf("md ", "html ", "json ", "text ", "video", "photo", "file", "pdf", "shot", "incognito", "net")
+    val quickCmds = listOf(
+        "code", "overrides", "api", "scan", "xray", "db", "adblock", "edit", "allow", "md ", "html ", "json ", "text ", "console", "dl", "speak",
+        "translate", "archive", "zoom 125", "top", "bottom",
+        "fullshot", "dup", "reopen", "video", "photo", "file", "pdf", "shot", "incognito", "net",
+    )
 
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -576,13 +597,26 @@ fun BrowserBottomBar(
 fun BrowserMenuSheet(
     tab: BrowserTab,
     isBookmarked: Boolean,
+    isSpeaking: Boolean,
+    isEditMode: Boolean,
     settings: BrowserSettings,
     onDismiss: () -> Unit,
     onToggleBookmark: () -> Unit,
     onShare: () -> Unit,
     onFindInPage: () -> Unit,
     onScreenshot: () -> Unit,
+    onFullPageScreenshot: () -> Unit,
     onExportPdf: () -> Unit,
+    onToggleSpeak: () -> Unit,
+    onToggleEditMode: () -> Unit,
+    onOpenCodebase: () -> Unit,
+    onOpenReverseEngineer: () -> Unit,
+    onOpenSiteScanner: () -> Unit,
+    onTranslate: () -> Unit,
+    onOpenWayback: () -> Unit,
+    onScrollTop: () -> Unit,
+    onScrollBottom: () -> Unit,
+    onZoomChange: (Int) -> Unit,
     onToggleDesktop: () -> Unit,
     onToggleShield: (Boolean) -> Unit,
     onToggleJs: (Boolean) -> Unit,
@@ -600,6 +634,7 @@ fun BrowserMenuSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 20.dp),
@@ -641,6 +676,354 @@ fun BrowserMenuSheet(
                 )
             }
 
+            // Featured: Ad Blocker & Live Page Editor
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (settings.trackerShieldEnabled) {
+                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainer
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (settings.trackerShieldEnabled) {
+                            MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f)
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant
+                        },
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(52.dp)
+                        .clickable {
+                            onDismiss()
+                            onOpenScreen(AppScreen.AD_BLOCKER)
+                        }
+                        .testTag("menu_adblock_button"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(
+                            Icons.Outlined.Security,
+                            contentDescription = null,
+                            tint = if (settings.trackerShieldEnabled) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (settings.trackerShieldEnabled) "AdBlock On" else "AdBlock Off",
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (isEditMode) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainer
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (isEditMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(52.dp)
+                        .clickable(enabled = !tab.isHome) {
+                            onDismiss()
+                            onToggleEditMode()
+                        }
+                        .testTag("menu_edit_page_button"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(
+                            Icons.Outlined.Edit,
+                            contentDescription = null,
+                            tint = if (!tab.isHome) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (isEditMode) "Stop Edit" else "Edit Page",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (!tab.isHome) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+
+            // Full Website Codebase Explorer & Live Editor
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(
+                    1.dp,
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .clickable(enabled = !tab.isHome) {
+                        onDismiss()
+                        onOpenCodebase()
+                    }
+                    .testTag("menu_codebase_button"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Code,
+                        contentDescription = null,
+                        tint = if (!tab.isHome) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Site Codebase & Live File Editor",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (!tab.isHome) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            // Full Website Reverse Engineer X-Ray button
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                border = BorderStroke(
+                    1.dp,
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .clickable(enabled = !tab.isHome) {
+                        onDismiss()
+                        onOpenReverseEngineer()
+                    }
+                    .testTag("menu_reverse_engineer_button"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Radar,
+                        contentDescription = null,
+                        tint = if (!tab.isHome) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Reverse Engineer Website (X-Ray)",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (!tab.isHome) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            // All-in-One File, APK, Download, Media, Link & Source Checker
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                border = BorderStroke(
+                    1.dp,
+                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f),
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .clickable {
+                        onDismiss()
+                        onOpenSiteScanner()
+                    }
+                    .testTag("menu_site_scanner_button"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.VerifiedUser,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "All-in-One Checker (APK / Links / Media / Code)",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            // Persistent Site Overrides & Live API Workbench
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp)
+                        .clickable {
+                            onDismiss()
+                            onOpenScreen(AppScreen.OVERRIDES)
+                        }
+                        .testTag("menu_overrides_button"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AutoFixHigh,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Site Rules",
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp)
+                        .clickable {
+                            onDismiss()
+                            onOpenScreen(AppScreen.API_TESTER)
+                        }
+                        .testTag("menu_api_tester_button"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Api,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "API Tester",
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+
+            // Power Tools Row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                MenuQuickTile(
+                    icon = Icons.Outlined.Terminal,
+                    label = "Console",
+                    tint = MaterialTheme.colorScheme.primary,
+                    onClick = { onDismiss(); onOpenScreen(AppScreen.CONSOLE) },
+                    modifier = Modifier.weight(1f).testTag("menu_console_button"),
+                )
+                MenuQuickTile(
+                    icon = Icons.Outlined.Download,
+                    label = "Downloads",
+                    onClick = { onDismiss(); onOpenScreen(AppScreen.DOWNLOADS) },
+                    modifier = Modifier.weight(1f).testTag("menu_downloads_button"),
+                )
+                MenuQuickTile(
+                    icon = if (isSpeaking) Icons.Outlined.StopCircle else Icons.Outlined.VolumeUp,
+                    label = if (isSpeaking) "Stop TTS" else "Listen",
+                    enabled = !tab.isHome || isSpeaking,
+                    tint = if (isSpeaking) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    onClick = { onDismiss(); onToggleSpeak() },
+                    modifier = Modifier.weight(1f).testTag("menu_tts_button"),
+                )
+                MenuQuickTile(
+                    icon = Icons.Outlined.Translate,
+                    label = "Translate",
+                    enabled = !tab.isHome,
+                    onClick = { onDismiss(); onTranslate() },
+                    modifier = Modifier.weight(1f).testTag("menu_translate_button"),
+                )
+            }
+
+            // Page Utilities Row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                MenuQuickTile(
+                    icon = Icons.Outlined.Screenshot,
+                    label = "Full Shot",
+                    enabled = !tab.isHome,
+                    onClick = { onDismiss(); onFullPageScreenshot() },
+                    modifier = Modifier.weight(1f).testTag("menu_fullshot_button"),
+                )
+                MenuQuickTile(
+                    icon = Icons.Outlined.Archive,
+                    label = "Archive",
+                    enabled = !tab.isHome,
+                    onClick = { onDismiss(); onOpenWayback() },
+                    modifier = Modifier.weight(1f).testTag("menu_wayback_button"),
+                )
+                MenuQuickTile(
+                    icon = Icons.Outlined.VerticalAlignTop,
+                    label = "Top",
+                    enabled = !tab.isHome,
+                    onClick = { onDismiss(); onScrollTop() },
+                    modifier = Modifier.weight(1f),
+                )
+                MenuQuickTile(
+                    icon = Icons.Outlined.VerticalAlignBottom,
+                    label = "Bottom",
+                    enabled = !tab.isHome,
+                    onClick = { onDismiss(); onScrollBottom() },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
             // Navigation Destinations
@@ -675,6 +1058,50 @@ fun BrowserMenuSheet(
             }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            // Text Zoom Control
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "Page text zoom",
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = { onZoomChange((settings.textZoomPercent - 10).coerceAtLeast(75)) },
+                            enabled = settings.textZoomPercent > 75,
+                            modifier = Modifier.testTag("menu_zoom_out"),
+                        ) {
+                            Icon(Icons.Outlined.ZoomOut, contentDescription = "Zoom out")
+                        }
+                        Text(
+                            text = "${settings.textZoomPercent}%",
+                            style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFamily),
+                            modifier = Modifier
+                                .clickable { onZoomChange(100) }
+                                .padding(horizontal = 8.dp, vertical = 12.dp),
+                        )
+                        IconButton(
+                            onClick = { onZoomChange((settings.textZoomPercent + 10).coerceAtMost(200)) },
+                            enabled = settings.textZoomPercent < 200,
+                            modifier = Modifier.testTag("menu_zoom_in"),
+                        ) {
+                            Icon(Icons.Outlined.ZoomIn, contentDescription = "Zoom in")
+                        }
+                    }
+                }
+            }
 
             // Live Toggles
             MenuToggleRow(

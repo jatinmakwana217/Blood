@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.PhotoLibrary
@@ -71,6 +72,7 @@ fun HomeScreen(
     recentHistory: List<HistoryEntity>,
     bookmarkCount: Int,
     extractCount: Int,
+    downloadCount: Int,
     onOpenUrl: (String) -> Unit,
     onRunCommand: (String) -> Unit,
     onOpenScreen: (AppScreen) -> Unit,
@@ -111,14 +113,14 @@ fun HomeScreen(
                 ) {
                     StatusMetricCard(
                         icon = Icons.Outlined.Security,
-                        label = if (settings.trackerShieldEnabled) "Shield On" else "Shield Off",
-                        sublabel = if (settings.javaScriptEnabled) "JS On" else "JS Off",
+                        label = if (settings.trackerShieldEnabled) "AdBlock On" else "AdBlock Off",
+                        sublabel = "${com.example.browser.TrackerShield.builtInRuleCount() + settings.customBlockedDomains.size} rules",
                         accent = if (settings.trackerShieldEnabled) {
                             MaterialTheme.colorScheme.secondary
                         } else {
                             MaterialTheme.colorScheme.tertiary
                         },
-                        onClick = { onOpenScreen(AppScreen.SETTINGS) },
+                        onClick = { onOpenScreen(AppScreen.AD_BLOCKER) },
                         modifier = Modifier.weight(1f).testTag("home_shield_card"),
                     )
                     StatusMetricCard(
@@ -136,6 +138,31 @@ fun HomeScreen(
                         accent = IncognitoViolet,
                         onClick = { onOpenScreen(AppScreen.EXTRACTS) },
                         modifier = Modifier.weight(1f).testTag("home_extracts_card"),
+                    )
+                }
+            }
+
+            // Power Tools Quick Row
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    StatusMetricCard(
+                        icon = Icons.Outlined.Terminal,
+                        label = "JS Console",
+                        sublabel = "REPL & cookies",
+                        accent = MaterialTheme.colorScheme.primary,
+                        onClick = { onOpenScreen(AppScreen.CONSOLE) },
+                        modifier = Modifier.weight(1f).testTag("home_console_card"),
+                    )
+                    StatusMetricCard(
+                        icon = Icons.Outlined.Download,
+                        label = "$downloadCount Downloads",
+                        sublabel = "Open & manage",
+                        accent = MaterialTheme.colorScheme.secondary,
+                        onClick = { onOpenScreen(AppScreen.DOWNLOADS) },
+                        modifier = Modifier.weight(1f).testTag("home_downloads_card"),
                     )
                 }
             }

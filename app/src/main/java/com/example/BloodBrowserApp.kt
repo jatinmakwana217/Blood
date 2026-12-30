@@ -14,6 +14,8 @@ class AppContainer(application: Application) {
             bookmarkDao = database.bookmarkDao(),
             historyDao = database.historyDao(),
             savedExtractDao = database.savedExtractDao(),
+            downloadDao = database.downloadDao(),
+            siteOverrideDao = database.siteOverrideDao(),
             settingsDataStore = settingsDataStore,
         )
     }

@@ -56,3 +56,39 @@ interface SavedExtractDao {
     @Query("DELETE FROM saved_extracts")
     suspend fun clearAll()
 }
+
+@Dao
+interface DownloadDao {
+    @Query("SELECT * FROM downloads ORDER BY createdAt DESC LIMIT 100")
+    fun observeAll(): Flow<List<DownloadEntity>>
+
+    @Insert
+    suspend fun insert(download: DownloadEntity): Long
+
+    @Query("UPDATE downloads SET status = :status, localUri = :localUri, bytesTotal = :bytesTotal WHERE downloadManagerId = :dmId")
+    suspend fun updateStatus(dmId: Long, status: String, localUri: String?, bytesTotal: Long)
+
+    @Query("DELETE FROM downloads WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM downloads")
+    suspend fun clearAll()
+}
+
+@Dao
+interface SiteOverrideDao {
+    @Query("SELECT * FROM site_overrides ORDER BY updatedAt DESC")
+    fun observeAll(): Flow<List<SiteOverrideEntity>>
+
+    @Query("SELECT * FROM site_overrides WHERE enabled = 1")
+    suspend fun getAllEnabled(): List<SiteOverrideEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entry: SiteOverrideEntity): Long
+
+    @Query("UPDATE site_overrides SET enabled = :enabled, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun setEnabled(id: Long, enabled: Boolean, updatedAt: Long = System.currentTimeMillis())
+
+    @Query("DELETE FROM site_overrides WHERE id = :id")
+    suspend fun deleteById(id: Long)
+}

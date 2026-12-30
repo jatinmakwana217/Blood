@@ -15,19 +15,29 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.StopCircle
+import androidx.compose.material.icons.outlined.TextDecrease
+import androidx.compose.material.icons.outlined.TextIncrease
+import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -54,12 +64,18 @@ fun ExtractorViewer(
     content: String?,
     isExtracting: Boolean,
     telemetry: PageTelemetry,
+    isSpeaking: Boolean,
+    onToggleSpeak: () -> Unit,
     onRefresh: () -> Unit,
     onCopy: (String) -> Unit,
     onSave: () -> Unit,
     onShare: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val isCodeMode = mode == OutputMode.HTML || mode == OutputMode.JSON
+    var fontSizeSp by remember(mode) {
+        mutableFloatStateOf(if (isCodeMode || mode == OutputMode.MARKDOWN) 12f else 16f)
+    }
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -153,6 +169,61 @@ fun ExtractorViewer(
                         }
                     }
                 }
+
+                // Reader controls: font size stepper + TTS Read Aloud
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = { fontSizeSp = (fontSizeSp - 1.5f).coerceAtLeast(11f) },
+                            modifier = Modifier.testTag("extract_font_decrease"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.TextDecrease,
+                                contentDescription = "Decrease font size",
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
+                        Text(
+                            text = "${fontSizeSp.toInt()}sp",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        IconButton(
+                            onClick = { fontSizeSp = (fontSizeSp + 1.5f).coerceAtMost(24f) },
+                            modifier = Modifier.testTag("extract_font_increase"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.TextIncrease,
+                                contentDescription = "Increase font size",
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
+                    }
+
+                    if (mode == OutputMode.TEXT || mode == OutputMode.MARKDOWN) {
+                        TextButton(
+                            onClick = onToggleSpeak,
+                            enabled = !content.isNullOrBlank(),
+                            modifier = Modifier.testTag("extract_tts_button"),
+                        ) {
+                            Icon(
+                                imageVector = if (isSpeaking) Icons.Outlined.StopCircle else Icons.Outlined.VolumeUp,
+                                contentDescription = null,
+                                tint = if (isSpeaking) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (isSpeaking) "Stop audio" else "Read aloud",
+                                color = if (isSpeaking) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -178,7 +249,6 @@ fun ExtractorViewer(
                 }
             }
         } else {
-            val isCodeMode = mode == OutputMode.HTML || mode == OutputMode.JSON
             val displayText = remember(content, mode) {
                 val capped = if (content.length > 60_000) {
                     content.take(60_000) + "\n\n/* … truncated preview (Copy / Save / Share exports full ${PageExtractors.formatBytes(content.length)}) */"
@@ -200,12 +270,13 @@ fun ExtractorViewer(
                     style = if (isCodeMode || mode == OutputMode.MARKDOWN) {
                         MaterialTheme.typography.bodySmall.copy(
                             fontFamily = JetBrainsMonoFamily,
-                            fontSize = 12.sp,
-                            lineHeight = 19.sp,
+                            fontSize = fontSizeSp.sp,
+                            lineHeight = (fontSizeSp * 1.55f).sp,
                         )
                     } else {
                         MaterialTheme.typography.bodyLarge.copy(
-                            lineHeight = 25.sp,
+                            fontSize = fontSizeSp.sp,
+                            lineHeight = (fontSizeSp * 1.55f).sp,
                         )
                     },
                     color = MaterialTheme.colorScheme.onSurface,

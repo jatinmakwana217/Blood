@@ -26,6 +26,8 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.VerifiedUser
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -36,9 +38,14 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -63,6 +70,7 @@ fun FileViewerScreen(
 ) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
+    var showIntegrityDialog by remember { mutableStateOf(false) }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -93,6 +101,22 @@ fun FileViewerScreen(
                 },
                 actions = {
                     if (file != null) {
+                        if (file.integrity.sha256.isNotBlank()) {
+                            IconButton(
+                                onClick = { showIntegrityDialog = true },
+                                modifier = Modifier.testTag("file_integrity_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.VerifiedUser,
+                                    contentDescription = "File integrity and hashes",
+                                    tint = if (file.integrity.signatureWarning.isNotBlank()) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        MaterialTheme.colorScheme.secondary
+                                    },
+                                )
+                            }
+                        }
                         if (!file.textContent.isNullOrEmpty()) {
                             IconButton(
                                 onClick = {
@@ -159,10 +183,29 @@ fun FileViewerScreen(
                         onOpenExternal = { FileInspector.openExternally(context, file) },
                     )
                 }
+                file.kind == FileKind.APK || file.kind == FileKind.ARCHIVE -> {
+                    ApkAndArchiveInspector(
+                        file = file,
+                        onCopy = { label, value ->
+                            ExportUtils.copyToClipboard(context, label, value)
+                            onToast("Copied $label")
+                        },
+                        onOpenExternal = {
+                            if (!FileInspector.openExternally(context, file)) {
+                                onToast("No app installed to open ${file.mimeType}")
+                            }
+                        },
+                        onShare = { FileInspector.shareFile(context, file) },
+                    )
+                }
                 file.kind == FileKind.PDF -> {
                     if (file.isRemote) {
                         BinaryFileInspector(
                             file = file,
+                            onCopy = { label, value ->
+                                ExportUtils.copyToClipboard(context, label, value)
+                                onToast("Copied $label")
+                            },
                             onOpenExternal = { FileInspector.openExternally(context, file) },
                             onShare = { FileInspector.shareFile(context, file) },
                             onRenderHtml = null,
@@ -232,6 +275,10 @@ fun FileViewerScreen(
                 else -> {
                     BinaryFileInspector(
                         file = file,
+                        onCopy = { label, value ->
+                            ExportUtils.copyToClipboard(context, label, value)
+                            onToast("Copied $label")
+                        },
                         onOpenExternal = {
                             if (!FileInspector.openExternally(context, file)) {
                                 onToast("No app installed to open ${file.mimeType}")
@@ -244,11 +291,31 @@ fun FileViewerScreen(
             }
         }
     }
+
+    if (showIntegrityDialog && file != null) {
+        AlertDialog(
+            onDismissRequest = { showIntegrityDialog = false },
+            title = { Text(file.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            text = {
+                FileIntegrityCard(
+                    integrity = file.integrity,
+                    onCopy = { label, value ->
+                        ExportUtils.copyToClipboard(context, label, value)
+                        onToast("Copied $label")
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showIntegrityDialog = false }) { Text("Close") }
+            },
+        )
+    }
 }
 
 @Composable
 private fun BinaryFileInspector(
     file: OpenedFile,
+    onCopy: (String, String) -> Unit,
     onOpenExternal: () -> Unit,
     onShare: () -> Unit,
     onRenderHtml: (() -> Unit)?,
@@ -334,6 +401,8 @@ private fun BinaryFileInspector(
                 }
             }
         }
+
+        FileIntegrityCard(integrity = file.integrity, onCopy = onCopy)
 
         if (!file.hexPreview.isNullOrBlank()) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

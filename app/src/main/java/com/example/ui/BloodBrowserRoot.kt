@@ -45,20 +45,34 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.browser.BrowserViewModel
 import com.example.browser.ExportUtils
+import com.example.browser.SiteReverseEngineer
 import com.example.model.AppScreen
 import com.example.model.OutputMode
 import com.example.ui.components.BrowserBottomBar
 import com.example.ui.components.BrowserMenuSheet
 import com.example.ui.components.BrowserTopBar
+import com.example.ui.components.EditModeFloatingBar
+import com.example.ui.components.ElementEditorSheet
 import com.example.ui.components.FindInPageBar
+import com.example.ui.screens.AdBlockerScreen
+import com.example.ui.screens.ApiDataPreviewSheet
+import com.example.ui.screens.ApiWorkbenchScreen
 import com.example.ui.screens.BookmarksScreen
+import com.example.ui.screens.CodebaseExplorerScreen
+import com.example.ui.screens.ConsoleScreen
+import com.example.ui.screens.DeepScannerScreen
+import com.example.ui.screens.DownloadsScreen
 import com.example.ui.screens.ExtractorViewer
 import com.example.ui.screens.ExtractsScreen
 import com.example.ui.screens.FileViewerScreen
 import com.example.ui.screens.HistoryScreen
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.IndexedDbStoreExplorerSheet
+import com.example.ui.screens.JsSourceViewerSheet
 import com.example.ui.screens.NetworkInspectorScreen
+import com.example.ui.screens.ReverseEngineerScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.SiteOverridesScreen
 import com.example.ui.screens.TabsScreen
 
 @Composable
@@ -71,6 +85,28 @@ fun BloodBrowserRoot(viewModel: BrowserViewModel) {
     val history by viewModel.history.collectAsStateWithLifecycle()
     val recentHistory by viewModel.recentHistory.collectAsStateWithLifecycle()
     val savedExtracts by viewModel.savedExtracts.collectAsStateWithLifecycle()
+    val downloads by viewModel.downloads.collectAsStateWithLifecycle()
+    val consoleLogs by viewModel.consoleLogs.collectAsStateWithLifecycle()
+    val closedTabs by viewModel.closedTabs.collectAsStateWithLifecycle()
+    val isSpeaking by viewModel.isSpeaking.collectAsStateWithLifecycle()
+    val isEditMode by viewModel.isEditMode.collectAsStateWithLifecycle()
+    val isDesignMode by viewModel.isDesignMode.collectAsStateWithLifecycle()
+    val selectedElement by viewModel.selectedElement.collectAsStateWithLifecycle()
+    val siteBlueprint by viewModel.siteBlueprint.collectAsStateWithLifecycle()
+    val isAnalyzingSite by viewModel.isAnalyzingSite.collectAsStateWithLifecycle()
+    val jsPreviewState by viewModel.jsPreviewState.collectAsStateWithLifecycle()
+    val apiPreviewState by viewModel.apiPreviewState.collectAsStateWithLifecycle()
+    val reverseEngineerInitialTab by viewModel.reverseEngineerInitialTab.collectAsStateWithLifecycle()
+    val siteScanReport by viewModel.siteScanReport.collectAsStateWithLifecycle()
+    val isScanningSite by viewModel.isScanningSite.collectAsStateWithLifecycle()
+    val urlCheckResults by viewModel.urlCheckResults.collectAsStateWithLifecycle()
+    val idbStoreState by viewModel.idbStoreState.collectAsStateWithLifecycle()
+    val dbQueryState by viewModel.dbQueryState.collectAsStateWithLifecycle()
+    val codebaseState by viewModel.codebaseState.collectAsStateWithLifecycle()
+    val siteOverrides by viewModel.siteOverrides.collectAsStateWithLifecycle()
+    val apiRequestState by viewModel.apiRequestState.collectAsStateWithLifecycle()
+    val apiResponseState by viewModel.apiResponseState.collectAsStateWithLifecycle()
+    val totalBlockedAds by viewModel.totalBlockedAds.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val findVisible by viewModel.findInPageVisible.collectAsStateWithLifecycle()
     val findQuery by viewModel.findQuery.collectAsStateWithLifecycle()
@@ -139,15 +175,24 @@ fun BloodBrowserRoot(viewModel: BrowserViewModel) {
     // Intercept system back cleanly across fullscreen video, WebView history, output modes, and sub-screens
     BackHandler(
         enabled = fullscreenVideoView != null ||
+            idbStoreState != null ||
+            apiPreviewState != null ||
+            jsPreviewState != null ||
+            selectedElement != null ||
+            isEditMode ||
             activeScreen != AppScreen.BROWSER ||
             activeTab.outputMode != OutputMode.WEB ||
             !activeTab.isHome ||
             activeTab.canGoBack,
     ) {
-        if (fullscreenVideoView != null) {
-            viewModel.dismissFullscreenVideo()
-        } else {
-            viewModel.goBack()
+        when {
+            fullscreenVideoView != null -> viewModel.dismissFullscreenVideo()
+            idbStoreState != null -> viewModel.dismissIdbStoreExplorer()
+            apiPreviewState != null -> viewModel.dismissApiPreview()
+            jsPreviewState != null -> viewModel.dismissJsPreview()
+            selectedElement != null -> viewModel.dismissSelectedElement()
+            isEditMode -> viewModel.exitEditMode()
+            else -> viewModel.goBack()
         }
     }
 
@@ -156,8 +201,12 @@ fun BloodBrowserRoot(viewModel: BrowserViewModel) {
             TabsScreen(
                 tabs = tabs,
                 activeTabId = activeTab.id,
+                closedTabCount = closedTabs.size,
                 onSelectTab = viewModel::selectTab,
                 onCloseTab = viewModel::closeTab,
+                onDuplicateTab = viewModel::duplicateTab,
+                onReopenClosed = viewModel::reopenLastClosedTab,
+                onBookmarkAll = viewModel::bookmarkAllOpenTabs,
                 onNewTab = { viewModel.createTab(isIncognito = false) },
                 onNewIncognitoTab = { viewModel.createTab(isIncognito = true) },
                 onCloseAll = viewModel::closeAllTabs,
@@ -216,6 +265,207 @@ fun BloodBrowserRoot(viewModel: BrowserViewModel) {
             )
         }
 
+        AppScreen.AD_BLOCKER -> {
+            AdBlockerScreen(
+                activeTab = activeTab,
+                settings = settings,
+                totalSessionBlocked = totalBlockedAds,
+                onToggleEnabled = viewModel::setTrackerShield,
+                onToggleCosmetic = viewModel::setCosmeticAdBlock,
+                onToggleAllowCurrentSite = viewModel::toggleAllowlistForActiveTab,
+                onRemoveAllowlistHost = viewModel::toggleAllowlistHost,
+                onAddCustomDomain = viewModel::addCustomBlockedDomain,
+                onRemoveCustomDomain = viewModel::removeCustomBlockedDomain,
+                onBack = { viewModel.openScreen(AppScreen.BROWSER) },
+            )
+        }
+
+        AppScreen.REVERSE_ENGINEER -> {
+            ReverseEngineerScreen(
+                tab = activeTab,
+                blueprint = siteBlueprint,
+                dbQueryState = dbQueryState,
+                isAnalyzing = isAnalyzingSite,
+                initialTab = reverseEngineerInitialTab,
+                onRescan = viewModel::analyzeActiveSite,
+                onInspectJsFile = viewModel::inspectJsFile,
+                onInspectEndpoint = viewModel::inspectApiEndpoint,
+                onSaveStorage = viewModel::setStorageEntry,
+                onDeleteStorage = viewModel::deleteStorageEntry,
+                onClearStorage = viewModel::clearStorageBucket,
+                onCreateIndexedDbStore = viewModel::createIndexedDbStore,
+                onExploreIndexedDbStore = viewModel::exploreIndexedDbStore,
+                onPutIndexedDbRecord = { db, st, json -> viewModel.putIndexedDbRecord(db, st, json) },
+                onClearIndexedDbStore = viewModel::clearIndexedDbStore,
+                onDeleteIndexedDb = viewModel::deleteIndexedDb,
+                onDeleteCacheBucket = viewModel::deleteCacheBucket,
+                onDeleteCacheEntry = viewModel::deleteCacheEntry,
+                onExportStorageSnapshot = { viewModel.exportStorageSnapshot(context) },
+                onImportStorageSnapshot = viewModel::importStorageSnapshot,
+                onRunDbQuery = viewModel::runDbQuery,
+                onCopy = { label, text ->
+                    ExportUtils.copyToClipboard(context, label, text)
+                    viewModel.emitToast("Copied $label")
+                },
+                onExportJson = { bp ->
+                    val ok = ExportUtils.shareExportFile(
+                        context = context,
+                        title = "${bp.title.ifBlank { activeTab.displayHost }} Blueprint",
+                        extension = "json",
+                        mimeType = "application/json",
+                        content = bp.rawJson,
+                    )
+                    if (!ok) ExportUtils.shareText(context, bp.title, bp.rawJson)
+                },
+                onExportMarkdown = { bp ->
+                    val report = SiteReverseEngineer.toMarkdownReport(bp)
+                    val ok = ExportUtils.shareExportFile(
+                        context = context,
+                        title = "${bp.title.ifBlank { activeTab.displayHost }} Blueprint",
+                        extension = "md",
+                        mimeType = "text/markdown",
+                        content = report,
+                    )
+                    if (!ok) ExportUtils.shareText(context, bp.title, report)
+                },
+                onSaveExtract = viewModel::saveBlueprintExtract,
+                onBack = { viewModel.openScreen(AppScreen.BROWSER) },
+            )
+        }
+
+        AppScreen.SITE_SCANNER -> {
+            DeepScannerScreen(
+                tab = activeTab,
+                report = siteScanReport,
+                isScanning = isScanningSite,
+                urlChecks = urlCheckResults,
+                onRescan = viewModel::scanActiveSite,
+                onCheckUrl = viewModel::checkUrlStatus,
+                onDownloadUrl = { url -> viewModel.downloadUrlDirect(context, url) },
+                onOpenUrl = { url -> viewModel.navigate(url) },
+                onCopy = { label, text ->
+                    ExportUtils.copyToClipboard(context, label, text)
+                    viewModel.emitToast("Copied $label")
+                },
+                onExportHtml = { report ->
+                    val ok = ExportUtils.shareExportFile(
+                        context = context,
+                        title = "${report.title.ifBlank { activeTab.displayHost }} Source",
+                        extension = "html",
+                        mimeType = "text/html",
+                        content = report.htmlSource,
+                    )
+                    if (!ok) ExportUtils.shareText(context, report.title, report.htmlSource)
+                },
+                onPickAnyFile = { viewModel.requestPicker(BrowserViewModel.PickerRequest.ANY_FILE) },
+                onPickPhoto = { viewModel.requestPicker(BrowserViewModel.PickerRequest.PHOTO) },
+                onPickVideo = { viewModel.requestPicker(BrowserViewModel.PickerRequest.VIDEO) },
+                onBack = { viewModel.openScreen(AppScreen.BROWSER) },
+            )
+        }
+
+        AppScreen.CODEBASE -> {
+            CodebaseExplorerScreen(
+                tab = activeTab,
+                state = codebaseState,
+                onRescan = viewModel::scanCodebase,
+                onSelectFile = viewModel::selectCodebaseFile,
+                onUpdateDraft = viewModel::updateCodebaseDraft,
+                onApplyLive = viewModel::applyCodebaseFileLive,
+                onSaveAsOverride = viewModel::saveCodebaseFileAsOverride,
+                onRevertFile = viewModel::revertCodebaseFile,
+                onCopy = { label, text ->
+                    ExportUtils.copyToClipboard(context, label, text)
+                    viewModel.emitToast("Copied $label")
+                },
+                onExportFile = { file, content ->
+                    val ok = ExportUtils.shareExportFile(
+                        context = context,
+                        title = file.name.substringBeforeLast('.').ifBlank { "file" },
+                        extension = file.kind.extension,
+                        mimeType = "text/plain",
+                        content = content,
+                    )
+                    if (!ok) ExportUtils.shareText(context, file.name, content)
+                },
+                onOpenAssetUrl = { url -> viewModel.navigate(url) },
+                onDownloadAssetUrl = { url -> viewModel.downloadUrlDirect(context, url) },
+                onBack = { viewModel.openScreen(AppScreen.BROWSER) },
+            )
+        }
+
+        AppScreen.OVERRIDES -> {
+            SiteOverridesScreen(
+                overrides = siteOverrides,
+                currentHost = activeTab.displayHost,
+                onSaveOverride = viewModel::saveSiteOverride,
+                onToggleOverride = viewModel::toggleSiteOverride,
+                onDeleteOverride = viewModel::deleteSiteOverride,
+                onApplyNow = { viewModel.applyOverridesToActiveTab(showToast = true) },
+                onBack = { viewModel.openScreen(AppScreen.BROWSER) },
+            )
+        }
+
+        AppScreen.API_TESTER -> {
+            ApiWorkbenchScreen(
+                request = apiRequestState,
+                response = apiResponseState,
+                currentPageUrl = activeTab.url,
+                onUpdateRequest = viewModel::updateApiRequest,
+                onSendRequest = viewModel::sendApiRequest,
+                onCopy = { label, text ->
+                    ExportUtils.copyToClipboard(context, label, text)
+                    viewModel.emitToast("Copied $label")
+                },
+                onExportResponse = { fileName, body ->
+                    val ok = ExportUtils.shareExportFile(
+                        context = context,
+                        title = fileName.substringBeforeLast('.'),
+                        extension = "txt",
+                        mimeType = "text/plain",
+                        content = body,
+                    )
+                    if (!ok) ExportUtils.shareText(context, fileName, body)
+                },
+                onBack = { viewModel.openScreen(AppScreen.BROWSER) },
+            )
+        }
+
+        AppScreen.CONSOLE -> {
+            val initialCookies = remember(activeTab.id, activeTab.url) {
+                viewModel.getCookiesForActiveTab()
+            }
+            ConsoleScreen(
+                tab = activeTab,
+                logs = consoleLogs[activeTab.id].orEmpty(),
+                cookieHeader = initialCookies,
+                onRunJs = viewModel::runJsInActiveTab,
+                onClearLogs = viewModel::clearConsoleForActiveTab,
+                onCopyLogs = { text ->
+                    ExportUtils.copyToClipboard(context, "Blood Console Logs", text)
+                    viewModel.emitToast("Copied console logs")
+                },
+                onRefreshCookies = viewModel::getCookiesForActiveTab,
+                onClearCookies = viewModel::clearCookiesForActiveTab,
+                onCopyCookies = { text ->
+                    ExportUtils.copyToClipboard(context, "Site Cookies", text)
+                    viewModel.emitToast("Copied cookies")
+                },
+                onBack = { viewModel.openScreen(AppScreen.BROWSER) },
+            )
+        }
+
+        AppScreen.DOWNLOADS -> {
+            DownloadsScreen(
+                downloads = downloads,
+                onRefresh = { viewModel.refreshDownloadStatuses(context) },
+                onOpen = { viewModel.openDownloadedFile(context, it) },
+                onDelete = viewModel::deleteDownload,
+                onClearAll = viewModel::clearDownloads,
+                onBack = { viewModel.openScreen(AppScreen.BROWSER) },
+            )
+        }
+
         AppScreen.FILE_VIEWER -> {
             FileViewerScreen(
                 file = openedFile,
@@ -259,7 +509,7 @@ fun BloodBrowserRoot(viewModel: BrowserViewModel) {
                             onSubmit = { viewModel.submitOmnibox(it, context) },
                             onReloadOrStop = viewModel::reloadOrStop,
                             onSelectMode = viewModel::switchOutputMode,
-                            onOpenNetwork = { viewModel.openScreen(AppScreen.NETWORK) },
+                            onOpenNetwork = { viewModel.openScreen(AppScreen.AD_BLOCKER) },
                             onOpenMenu = { menuOpen = true },
                         )
                         AnimatedVisibility(visible = findVisible && !activeTab.isHome) {
@@ -299,6 +549,7 @@ fun BloodBrowserRoot(viewModel: BrowserViewModel) {
                             recentHistory = recentHistory,
                             bookmarkCount = bookmarks.size,
                             extractCount = savedExtracts.size,
+                            downloadCount = downloads.size,
                             onOpenUrl = { viewModel.navigate(it) },
                             onRunCommand = { viewModel.submitOmnibox(it, context) },
                             onOpenScreen = viewModel::openScreen,
@@ -383,6 +634,8 @@ fun BloodBrowserRoot(viewModel: BrowserViewModel) {
                                 content = activeTab.extractedContent[activeTab.outputMode],
                                 isExtracting = activeTab.isExtracting,
                                 telemetry = activeTab.telemetry,
+                                isSpeaking = isSpeaking,
+                                onToggleSpeak = { viewModel.toggleSpeakPage(context) },
                                 onRefresh = viewModel::refreshExtraction,
                                 onCopy = { text ->
                                     ExportUtils.copyToClipboard(
@@ -407,6 +660,20 @@ fun BloodBrowserRoot(viewModel: BrowserViewModel) {
                                 },
                             )
                         }
+
+                        if (isEditMode && activeTab.outputMode == OutputMode.WEB) {
+                            EditModeFloatingBar(
+                                isDesignMode = isDesignMode,
+                                onToggleDesignMode = viewModel::toggleDesignMode,
+                                onOpenCodebase = viewModel::openCodebase,
+                                onOpenReverseEngineer = viewModel::openReverseEngineer,
+                                onOpenDbEditor = viewModel::openDbEditor,
+                                onUndo = viewModel::undoPageEdit,
+                                onReset = viewModel::resetPageEdits,
+                                onDone = viewModel::exitEditMode,
+                                modifier = Modifier.align(Alignment.BottomCenter),
+                            )
+                        }
                     }
                 }
             }
@@ -417,6 +684,8 @@ fun BloodBrowserRoot(viewModel: BrowserViewModel) {
         BrowserMenuSheet(
             tab = activeTab,
             isBookmarked = isBookmarked,
+            isSpeaking = isSpeaking,
+            isEditMode = isEditMode,
             settings = settings,
             onDismiss = { menuOpen = false },
             onToggleBookmark = viewModel::toggleBookmarkForActiveTab,
@@ -427,7 +696,18 @@ fun BloodBrowserRoot(viewModel: BrowserViewModel) {
             },
             onFindInPage = viewModel::toggleFindInPage,
             onScreenshot = { viewModel.captureActiveTabScreenshot(context) },
+            onFullPageScreenshot = { viewModel.captureFullPageScreenshot(context) },
             onExportPdf = { viewModel.exportActiveTabPdf(context) },
+            onToggleSpeak = { viewModel.toggleSpeakPage(context) },
+            onToggleEditMode = viewModel::toggleEditMode,
+            onOpenCodebase = viewModel::openCodebase,
+            onOpenReverseEngineer = viewModel::openReverseEngineer,
+            onOpenSiteScanner = viewModel::openSiteScanner,
+            onTranslate = viewModel::translateActiveTab,
+            onOpenWayback = viewModel::openWaybackForActiveTab,
+            onScrollTop = { viewModel.scrollActiveTab(toTop = true) },
+            onScrollBottom = { viewModel.scrollActiveTab(toTop = false) },
+            onZoomChange = viewModel::setTextZoomPercent,
             onToggleDesktop = viewModel::toggleDesktopMode,
             onToggleShield = viewModel::setTrackerShield,
             onToggleJs = viewModel::setJavaScript,
@@ -435,6 +715,94 @@ fun BloodBrowserRoot(viewModel: BrowserViewModel) {
             onNewIncognitoTab = { viewModel.createTab(isIncognito = true) },
             onOpenFile = { viewModel.requestPicker(BrowserViewModel.PickerRequest.ANY_FILE) },
             onOpenScreen = viewModel::openScreen,
+        )
+    }
+
+    val editingElement = selectedElement
+    if (editingElement != null) {
+        ElementEditorSheet(
+            element = editingElement,
+            onApplyText = viewModel::applyElementText,
+            onApplyInputValue = viewModel::applyElementInputValue,
+            onApplyHtml = viewModel::applyElementHtml,
+            onApplyAttr = viewModel::applyElementAttr,
+            onRemoveAttr = viewModel::removeElementAttr,
+            onUnlockElement = viewModel::unlockSelectedElement,
+            onInsertHtml = viewModel::insertAdjacentHtml,
+            onMoveElement = viewModel::moveSelectedElement,
+            onApplyStyle = viewModel::applyElementStyle,
+            onApplyCssProperty = viewModel::applyCssProperty,
+            onHideElement = viewModel::hideSelectedElement,
+            onDeleteElement = viewModel::deleteSelectedElement,
+            onSelectParent = viewModel::selectParentElement,
+            onDuplicateElement = viewModel::duplicateSelectedElement,
+            onCopyText = { label, text ->
+                ExportUtils.copyToClipboard(context, label, text)
+                viewModel.emitToast("Copied $label")
+            },
+            onOpenCodebase = viewModel::openCodebase,
+            onOpenReverseEngineer = viewModel::openReverseEngineer,
+            onOpenDbEditor = viewModel::openDbEditor,
+            onUndo = viewModel::undoPageEdit,
+            onDismiss = viewModel::dismissSelectedElement,
+        )
+    }
+
+    val exploringStore = idbStoreState
+    if (exploringStore != null) {
+        IndexedDbStoreExplorerSheet(
+            state = exploringStore,
+            onRefresh = { viewModel.exploreIndexedDbStore(exploringStore.dbName, exploringStore.storeName) },
+            onPutRecord = { payload, explicitKey ->
+                viewModel.putIndexedDbRecord(exploringStore.dbName, exploringStore.storeName, payload, explicitKey)
+            },
+            onDeleteRecord = { keyJson ->
+                viewModel.deleteIndexedDbRecord(exploringStore.dbName, exploringStore.storeName, keyJson)
+            },
+            onClearStore = {
+                viewModel.clearIndexedDbStore(exploringStore.dbName, exploringStore.storeName)
+            },
+            onCopy = { label, text ->
+                ExportUtils.copyToClipboard(context, label, text)
+                viewModel.emitToast("Copied $label")
+            },
+            onDismiss = viewModel::dismissIdbStoreExplorer,
+        )
+    }
+
+    val previewingJs = jsPreviewState
+    if (previewingJs != null) {
+        JsSourceViewerSheet(
+            state = previewingJs,
+            onCopy = { label, text ->
+                ExportUtils.copyToClipboard(context, label, text)
+                viewModel.emitToast("Copied $label")
+            },
+            onExportJs = { fileName, content ->
+                val cleanTitle = fileName.removeSuffix(".js").ifBlank { "script" }
+                val ok = ExportUtils.shareExportFile(
+                    context = context,
+                    title = cleanTitle,
+                    extension = "js",
+                    mimeType = "application/javascript",
+                    content = content,
+                )
+                if (!ok) ExportUtils.shareText(context, fileName, content)
+            },
+            onDismiss = viewModel::dismissJsPreview,
+        )
+    }
+
+    val previewingApi = apiPreviewState
+    if (previewingApi != null) {
+        ApiDataPreviewSheet(
+            state = previewingApi,
+            onCopy = { label, text ->
+                ExportUtils.copyToClipboard(context, label, text)
+                viewModel.emitToast("Copied $label")
+            },
+            onDismiss = viewModel::dismissApiPreview,
+            onOpenInApiTester = { url -> viewModel.openApiTester(url) },
         )
     }
 

@@ -19,6 +19,8 @@ object FileInspector {
     private val videoExtensions = setOf("mp4", "webm", "mkv", "mov", "3gp", "avi", "m4v", "ts", "m3u8")
     private val audioExtensions = setOf("mp3", "wav", "ogg", "m4a", "aac", "flac", "opus", "amr")
     private val imageExtensions = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif", "avif")
+    private val apkExtensions = setOf("apk", "xapk", "apks")
+    private val archiveExtensions = setOf("zip", "jar", "aar", "tar", "gz", "tgz", "7z", "rar")
     private val htmlExtensions = setOf("html", "htm", "xhtml")
     private val markdownExtensions = setOf("md", "markdown", "mdx")
     private val jsonExtensions = setOf("json", "jsonl", "geojson")
@@ -70,6 +72,35 @@ object FileInspector {
         var textContent: String? = null
         var hexPreview: String? = null
         var errorMessage: String? = null
+        var integrity = com.example.model.FileIntegrityInfo()
+        var apkMetadata: com.example.model.ApkMetadata? = null
+        var archiveEntries: List<com.example.model.ArchiveEntryInfo> = emptyList()
+        var totalArchiveEntries = 0
+
+        if (!isRemote) {
+            // Compute real magic-byte signature & MD5/SHA-1/SHA-256 hashes for any local file
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.use { stream ->
+                    integrity = FileIntegrityAndApkInspector.computeIntegrity(stream, ext)
+                }
+            }
+
+            if (kind == FileKind.APK || kind == FileKind.ARCHIVE) {
+                val temp = FileIntegrityAndApkInspector.copyToTempFile(context, uri, ext)
+                if (temp != null) {
+                    try {
+                        val scan = FileIntegrityAndApkInspector.scanZipArchive(temp)
+                        archiveEntries = scan.entries
+                        totalArchiveEntries = scan.totalCount
+                        if (kind == FileKind.APK) {
+                            apkMetadata = FileIntegrityAndApkInspector.parseApkMetadata(context, temp, scan)
+                        }
+                    } finally {
+                        temp.delete()
+                    }
+                }
+            }
+        }
 
         if (!isRemote && (kind == FileKind.TEXT || kind == FileKind.HTML || kind == FileKind.JSON || kind == FileKind.MARKDOWN || kind == FileKind.BINARY)) {
             runCatching {
@@ -123,6 +154,10 @@ object FileInspector {
             hexPreview = hexPreview,
             errorMessage = errorMessage,
             isLoading = false,
+            integrity = integrity,
+            apkMetadata = apkMetadata,
+            archiveEntries = archiveEntries,
+            totalArchiveEntries = totalArchiveEntries,
         )
     }
 
@@ -130,6 +165,10 @@ object FileInspector {
         val m = mimeType.lowercase(Locale.ROOT)
         val ext = extension.lowercase(Locale.ROOT)
         return when {
+            ext in apkExtensions || m == "application/vnd.android.package-archive" -> FileKind.APK
+            ext in archiveExtensions || m == "application/zip" || m == "application/java-archive" ||
+                m == "application/x-7z-compressed" || m == "application/x-rar-compressed" ||
+                m == "application/gzip" -> FileKind.ARCHIVE
             m.startsWith("video/") || ext in videoExtensions -> FileKind.VIDEO
             m.startsWith("image/") && ext != "svg" && m != "image/svg+xml" || ext in imageExtensions -> FileKind.IMAGE
             m.startsWith("audio/") || ext in audioExtensions -> FileKind.AUDIO

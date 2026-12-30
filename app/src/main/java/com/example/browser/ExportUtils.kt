@@ -72,15 +72,42 @@ object ExportUtils {
             val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bitmap)
             webView.draw(canvas)
+            shareBitmap(context, bitmap, title, "shot")
+        }.getOrDefault(false)
+    }
 
+    fun captureAndShareFullPageScreenshot(context: Context, webView: WebView, title: String): Boolean {
+        val width = webView.width
+        val viewportHeight = webView.height
+        if (width <= 0 || viewportHeight <= 0) return false
+        val density = context.resources.displayMetrics.density.coerceAtLeast(1f)
+        val rawFullHeight = (webView.contentHeight * density).toInt()
+        val targetHeight = if (rawFullHeight > viewportHeight) {
+            rawFullHeight.coerceAtMost(8000)
+        } else {
+            viewportHeight
+        }
+        return runCatching {
+            val bitmap = Bitmap.createBitmap(width, targetHeight, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            val prevScrollY = webView.scrollY
+            webView.scrollTo(0, 0)
+            webView.draw(canvas)
+            webView.scrollTo(0, prevScrollY)
+            shareBitmap(context, bitmap, title, "full_shot")
+        }.getOrElse {
+            captureAndShareScreenshot(context, webView, title)
+        }
+    }
+
+    private fun shareBitmap(context: Context, bitmap: Bitmap, title: String, suffix: String): Boolean {
+        return try {
             val exportsDir = File(context.cacheDir, "exports").apply { mkdirs() }
             val safeName = sanitizeFileName(title)
-            val file = File(exportsDir, "${safeName}_shot.png")
+            val file = File(exportsDir, "${safeName}_$suffix.png")
             FileOutputStream(file).use { out ->
-                bitmap.compress(Bitmap.CompressFormat.PNG, 95, out)
+                bitmap.compress(Bitmap.CompressFormat.PNG, 92, out)
             }
-            bitmap.recycle()
-
             val uri = FileProvider.getUriForFile(
                 context,
                 "${context.packageName}.fileprovider",
@@ -97,7 +124,9 @@ object ExportUtils {
             }
             context.startActivity(chooser)
             true
-        }.getOrDefault(false)
+        } finally {
+            bitmap.recycle()
+        }
     }
 
     fun exportToPdf(context: Context, webView: WebView, title: String): Boolean {
