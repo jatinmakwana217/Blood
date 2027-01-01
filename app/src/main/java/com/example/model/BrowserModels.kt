@@ -163,8 +163,31 @@ enum class CodebaseFileKind(val label: String, val extension: String) {
     HTML("HTML", "html"),
     JS("JS", "js"),
     CSS("CSS", "css"),
+    SVG("SVG", "svg"),
     JSON("JSON", "json"),
+    XML("XML", "xml"),
+    MARKDOWN("MD", "md"),
+    GLSL("GLSL", "glsl"),
+    CUSTOM("CODE", "txt"),
     ASSET("ASSET", "txt"),
+}
+
+enum class ConsoleLanguage(val label: String, val placeholder: String) {
+    JS("JS", "Evaluate JS in active tab…"),
+    HTML("HTML", "Inject HTML snippet into body…"),
+    CSS("CSS", "Inject CSS stylesheet rules…"),
+    SVG("SVG", "Inject inline <svg> graphic…"),
+    MARKDOWN("MD", "Render Markdown & inject into page…"),
+    JSON("JSON", "Inject JSON data block into head…"),
+    XML("XML", "Inject XML data block into head…"),
+    GLSL("GLSL", "Inject shader script into head…"),
+    WORKER("Worker", "Spawn Web Worker JS & log output…"),
+}
+
+enum class CssAutoSaveMode(val label: String, val shortLabel: String) {
+    GLOBAL("Global CSS (*)", "Global *"),
+    SITE("This Site CSS", "Site"),
+    OFF("Off (Session Only)", "Off"),
 }
 
 data class CodebaseFileEntry(
@@ -179,6 +202,8 @@ data class CodebaseFileEntry(
     val isLoaded: Boolean = false,
     val isLoading: Boolean = false,
     val isModified: Boolean = false,
+    val isCreatedLocally: Boolean = false,
+    val customExt: String = "",
     val originalContent: String = "",
     val content: String = "",
     val error: String? = null,

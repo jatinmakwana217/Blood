@@ -9,22 +9,37 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccessibilityNew
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.GridOn
+import androidx.compose.material.icons.outlined.OpenInFull
+import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -39,11 +54,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.browser.BrowserViewModel
+import com.example.browser.DevViewportPreset
 import com.example.browser.ExportUtils
 import com.example.browser.SiteReverseEngineer
 import com.example.model.AppScreen
@@ -51,9 +69,11 @@ import com.example.model.OutputMode
 import com.example.ui.components.BrowserBottomBar
 import com.example.ui.components.BrowserMenuSheet
 import com.example.ui.components.BrowserTopBar
+import com.example.ui.components.DevPerformanceSheet
 import com.example.ui.components.EditModeFloatingBar
 import com.example.ui.components.ElementEditorSheet
 import com.example.ui.components.FindInPageBar
+import com.example.ui.components.PageToolsSheet
 import com.example.ui.screens.AdBlockerScreen
 import com.example.ui.screens.ApiDataPreviewSheet
 import com.example.ui.screens.ApiWorkbenchScreen
@@ -104,8 +124,19 @@ fun BloodBrowserRoot(viewModel: BrowserViewModel) {
     val dbQueryState by viewModel.dbQueryState.collectAsStateWithLifecycle()
     val codebaseState by viewModel.codebaseState.collectAsStateWithLifecycle()
     val siteOverrides by viewModel.siteOverrides.collectAsStateWithLifecycle()
+    val cssAutoSaveMode by viewModel.cssAutoSaveMode.collectAsStateWithLifecycle()
     val apiRequestState by viewModel.apiRequestState.collectAsStateWithLifecycle()
     val apiResponseState by viewModel.apiResponseState.collectAsStateWithLifecycle()
+    val splitTabId by viewModel.splitTabId.collectAsStateWithLifecycle()
+    val pageToolsVisible by viewModel.pageToolsVisible.collectAsStateWithLifecycle()
+    val pageFilter by viewModel.pageFilter.collectAsStateWithLifecycle()
+    val autoScrollSpeed by viewModel.autoScrollSpeed.collectAsStateWithLifecycle()
+    val isPageMuted by viewModel.isPageMuted.collectAsStateWithLifecycle()
+    val userAgentPreset by viewModel.userAgentPreset.collectAsStateWithLifecycle()
+    val devGridEnabled by viewModel.devGridEnabled.collectAsStateWithLifecycle()
+    val devA11yEnabled by viewModel.devA11yEnabled.collectAsStateWithLifecycle()
+    val devViewportPreset by viewModel.devViewportPreset.collectAsStateWithLifecycle()
+    val devVitalsReport by viewModel.devVitalsReport.collectAsStateWithLifecycle()
     val totalBlockedAds by viewModel.totalBlockedAds.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val findVisible by viewModel.findInPageVisible.collectAsStateWithLifecycle()
@@ -114,6 +145,7 @@ fun BloodBrowserRoot(viewModel: BrowserViewModel) {
     val fullscreenVideoView by viewModel.fullscreenVideoView.collectAsStateWithLifecycle()
 
     val activeTab = tabs.find { it.id == activeTabId } ?: tabs.first()
+    val splitTab = splitTabId?.takeIf { it != activeTab.id }?.let { id -> tabs.find { it.id == id } }
     val isBookmarked = bookmarks.any { it.url == activeTab.url }
     var menuOpen by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -262,6 +294,9 @@ fun BloodBrowserRoot(viewModel: BrowserViewModel) {
                 tab = activeTab,
                 shieldEnabled = settings.trackerShieldEnabled,
                 onBack = { viewModel.openScreen(AppScreen.BROWSER) },
+                onOpenInApiTester = { url -> viewModel.openApiTester(url) },
+                onClearLogs = viewModel::clearActiveNetworkLogs,
+                onNotify = viewModel::emitToast,
             )
         }
 
@@ -370,6 +405,7 @@ fun BloodBrowserRoot(viewModel: BrowserViewModel) {
                 state = codebaseState,
                 onRescan = viewModel::scanCodebase,
                 onSelectFile = viewModel::selectCodebaseFile,
+                onCreateFile = viewModel::createCodebaseFile,
                 onUpdateDraft = viewModel::updateCodebaseDraft,
                 onApplyLive = viewModel::applyCodebaseFileLive,
                 onSaveAsOverride = viewModel::saveCodebaseFileAsOverride,
@@ -379,10 +415,11 @@ fun BloodBrowserRoot(viewModel: BrowserViewModel) {
                     viewModel.emitToast("Copied $label")
                 },
                 onExportFile = { file, content ->
+                    val ext = file.customExt.ifBlank { file.name.substringAfterLast('.', file.kind.extension) }
                     val ok = ExportUtils.shareExportFile(
                         context = context,
                         title = file.name.substringBeforeLast('.').ifBlank { "file" },
-                        extension = file.kind.extension,
+                        extension = ext,
                         mimeType = "text/plain",
                         content = content,
                     )
@@ -440,6 +477,8 @@ fun BloodBrowserRoot(viewModel: BrowserViewModel) {
                 logs = consoleLogs[activeTab.id].orEmpty(),
                 cookieHeader = initialCookies,
                 onRunJs = viewModel::runJsInActiveTab,
+                onRunCode = viewModel::runCodeSnippetInActiveTab,
+                onOpenCodebase = viewModel::openCodebase,
                 onClearLogs = viewModel::clearConsoleForActiveTab,
                 onCopyLogs = { text ->
                     ExportUtils.copyToClipboard(context, "Blood Console Logs", text)
@@ -542,7 +581,7 @@ fun BloodBrowserRoot(viewModel: BrowserViewModel) {
                         .fillMaxSize()
                         .padding(innerPadding),
                 ) {
-                    if (activeTab.isHome) {
+                    if (activeTab.isHome && splitTab == null) {
                         HomeScreen(
                             isIncognito = activeTab.isIncognito,
                             settings = settings,
@@ -559,29 +598,305 @@ fun BloodBrowserRoot(viewModel: BrowserViewModel) {
                         )
                     } else {
                         // Keep live WebView mounted underneath extractor overlays so switching modes is instant!
-                        key(activeTab.id) {
-                            AndroidView(
-                                factory = { ctx ->
-                                    FrameLayout(ctx).apply {
-                                        layoutParams = ViewGroup.LayoutParams(
-                                            ViewGroup.LayoutParams.MATCH_PARENT,
-                                            ViewGroup.LayoutParams.MATCH_PARENT,
-                                        )
-                                        val wv = viewModel.getOrCreateWebView(ctx, activeTab)
-                                        (wv.parent as? ViewGroup)?.removeView(wv)
-                                        addView(wv)
+                        if (splitTab != null) {
+                            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                                val sideBySide = maxWidth >= 600.dp
+                                val primaryPane: @Composable (Modifier) -> Unit = { paneMod ->
+                                    Box(modifier = paneMod) {
+                                        if (activeTab.isHome) {
+                                            HomeScreen(
+                                                isIncognito = activeTab.isIncognito,
+                                                settings = settings,
+                                                recentHistory = recentHistory,
+                                                bookmarkCount = bookmarks.size,
+                                                extractCount = savedExtracts.size,
+                                                downloadCount = downloads.size,
+                                                onOpenUrl = { viewModel.navigate(it) },
+                                                onRunCommand = { viewModel.submitOmnibox(it, context) },
+                                                onOpenScreen = viewModel::openScreen,
+                                                onPickAnyFile = { viewModel.requestPicker(BrowserViewModel.PickerRequest.ANY_FILE) },
+                                                onPickVideo = { viewModel.requestPicker(BrowserViewModel.PickerRequest.VIDEO) },
+                                                onPickPhoto = { viewModel.requestPicker(BrowserViewModel.PickerRequest.PHOTO) },
+                                            )
+                                        } else {
+                                            key(activeTab.id) {
+                                                AndroidView(
+                                                    factory = { ctx ->
+                                                        FrameLayout(ctx).apply {
+                                                            layoutParams = ViewGroup.LayoutParams(
+                                                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                                            )
+                                                            val wv = viewModel.getOrCreateWebView(ctx, activeTab)
+                                                            (wv.parent as? ViewGroup)?.removeView(wv)
+                                                            addView(wv)
+                                                        }
+                                                    },
+                                                    update = { container ->
+                                                        val wv = viewModel.getOrCreateWebView(container.context, activeTab)
+                                                        if (wv.parent !== container) {
+                                                            (wv.parent as? ViewGroup)?.removeView(wv)
+                                                            container.removeAllViews()
+                                                            container.addView(wv)
+                                                        }
+                                                    },
+                                                    modifier = Modifier.fillMaxSize(),
+                                                )
+                                            }
+                                        }
                                     }
-                                },
-                                update = { container ->
-                                    val wv = viewModel.getOrCreateWebView(container.context, activeTab)
-                                    if (wv.parent !== container) {
-                                        (wv.parent as? ViewGroup)?.removeView(wv)
-                                        container.removeAllViews()
-                                        container.addView(wv)
+                                }
+                                val secondaryPane: @Composable (Modifier) -> Unit = { paneMod ->
+                                    Column(modifier = paneMod) {
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            tonalElevation = 1.dp,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(start = 12.dp, end = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Text(
+                                                    text = if (splitTab.isHome) "SPLIT • Home" else "SPLIT • ${splitTab.displayHost}",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                                IconButton(
+                                                    onClick = viewModel::swapSplitTabs,
+                                                    modifier = Modifier.testTag("split_swap_button"),
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Outlined.SwapHoriz,
+                                                        contentDescription = "Swap split tabs",
+                                                        modifier = Modifier.size(20.dp),
+                                                    )
+                                                }
+                                                IconButton(
+                                                    onClick = {
+                                                        viewModel.selectTab(splitTab.id)
+                                                        viewModel.closeSplitView()
+                                                    },
+                                                    modifier = Modifier.testTag("split_focus_button"),
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Outlined.OpenInFull,
+                                                        contentDescription = "Focus secondary tab",
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
+                                                }
+                                                IconButton(
+                                                    onClick = viewModel::closeSplitView,
+                                                    modifier = Modifier.testTag("split_close_button"),
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Outlined.Close,
+                                                        contentDescription = "Close split view",
+                                                        modifier = Modifier.size(20.dp),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                            if (splitTab.isHome) {
+                                                HomeScreen(
+                                                    isIncognito = splitTab.isIncognito,
+                                                    settings = settings,
+                                                    recentHistory = recentHistory,
+                                                    bookmarkCount = bookmarks.size,
+                                                    extractCount = savedExtracts.size,
+                                                    downloadCount = downloads.size,
+                                                    onOpenUrl = { url ->
+                                                        viewModel.selectTab(splitTab.id)
+                                                        viewModel.navigate(url)
+                                                    },
+                                                    onRunCommand = { cmd -> viewModel.submitOmnibox(cmd, context) },
+                                                    onOpenScreen = viewModel::openScreen,
+                                                    onPickAnyFile = { viewModel.requestPicker(BrowserViewModel.PickerRequest.ANY_FILE) },
+                                                    onPickVideo = { viewModel.requestPicker(BrowserViewModel.PickerRequest.VIDEO) },
+                                                    onPickPhoto = { viewModel.requestPicker(BrowserViewModel.PickerRequest.PHOTO) },
+                                                )
+                                            } else {
+                                                key(splitTab.id) {
+                                                    AndroidView(
+                                                        factory = { ctx ->
+                                                            FrameLayout(ctx).apply {
+                                                                layoutParams = ViewGroup.LayoutParams(
+                                                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                                                )
+                                                                val wv = viewModel.getOrCreateWebView(ctx, splitTab)
+                                                                (wv.parent as? ViewGroup)?.removeView(wv)
+                                                                addView(wv)
+                                                            }
+                                                        },
+                                                        update = { container ->
+                                                            val wv = viewModel.getOrCreateWebView(container.context, splitTab)
+                                                            if (wv.parent !== container) {
+                                                                (wv.parent as? ViewGroup)?.removeView(wv)
+                                                                container.removeAllViews()
+                                                                container.addView(wv)
+                                                            }
+                                                        },
+                                                        modifier = Modifier.fillMaxSize(),
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
-                                },
-                                modifier = Modifier.fillMaxSize(),
-                            )
+                                }
+
+                                if (sideBySide) {
+                                    Row(modifier = Modifier.fillMaxSize()) {
+                                        primaryPane(Modifier.weight(1f).fillMaxHeight())
+                                        VerticalDivider(thickness = 2.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                                        secondaryPane(Modifier.weight(1f).fillMaxHeight())
+                                    }
+                                } else {
+                                    Column(modifier = Modifier.fillMaxSize()) {
+                                        primaryPane(Modifier.weight(1f).fillMaxWidth())
+                                        HorizontalDivider(thickness = 2.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                                        secondaryPane(Modifier.weight(1f).fillMaxWidth())
+                                    }
+                                }
+                            }
+                        } else {
+                            val vpWidthDp = devViewportPreset.widthDp
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                if (vpWidthDp != null || devGridEnabled || devA11yEnabled) {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        tonalElevation = 2.dp,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .horizontalScroll(rememberScrollState())
+                                                .padding(horizontal = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Text(
+                                                text = if (vpWidthDp != null) "DEV • ${vpWidthDp}px" else "DEV OVERLAY",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.primary,
+                                            )
+                                            IconButton(
+                                                onClick = viewModel::cycleDevViewportPreset,
+                                                modifier = Modifier.testTag("dev_hud_cycle_vp"),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.SwapHoriz,
+                                                    contentDescription = "Cycle viewport width",
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = viewModel::toggleDevGrid,
+                                                modifier = Modifier.testTag("dev_hud_toggle_grid"),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.GridOn,
+                                                    contentDescription = "Toggle layout grid",
+                                                    tint = if (devGridEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = viewModel::toggleDevA11y,
+                                                modifier = Modifier.testTag("dev_hud_toggle_a11y"),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.AccessibilityNew,
+                                                    contentDescription = "Toggle accessibility overlay",
+                                                    tint = if (devA11yEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = viewModel::openDevVitals,
+                                                modifier = Modifier.testTag("dev_hud_open_vitals"),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Speed,
+                                                    contentDescription = "Open Web Vitals",
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    if (vpWidthDp != null) viewModel.setDevViewportPreset(DevViewportPreset.FULL)
+                                                    if (devGridEnabled) viewModel.toggleDevGrid()
+                                                    if (devA11yEnabled) viewModel.toggleDevA11y()
+                                                },
+                                                modifier = Modifier.testTag("dev_hud_close"),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Close,
+                                                    contentDescription = "Close dev overlays",
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                val outerVpMod = if (vpWidthDp != null) {
+                                    Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth()
+                                        .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                                        .horizontalScroll(rememberScrollState())
+                                } else {
+                                    Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth()
+                                        .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                                }
+                                Box(
+                                    modifier = outerVpMod,
+                                    contentAlignment = Alignment.TopCenter,
+                                ) {
+                                    val wvHostMod = if (vpWidthDp != null) {
+                                        Modifier
+                                            .fillMaxHeight()
+                                            .width(vpWidthDp.dp)
+                                    } else {
+                                        Modifier.fillMaxSize()
+                                    }
+                                    Box(modifier = wvHostMod) {
+                                        key(activeTab.id) {
+                                            AndroidView(
+                                                factory = { ctx ->
+                                                    FrameLayout(ctx).apply {
+                                                        layoutParams = ViewGroup.LayoutParams(
+                                                            ViewGroup.LayoutParams.MATCH_PARENT,
+                                                            ViewGroup.LayoutParams.MATCH_PARENT,
+                                                        )
+                                                        val wv = viewModel.getOrCreateWebView(ctx, activeTab)
+                                                        (wv.parent as? ViewGroup)?.removeView(wv)
+                                                        addView(wv)
+                                                    }
+                                                },
+                                                update = { container ->
+                                                    val wv = viewModel.getOrCreateWebView(container.context, activeTab)
+                                                    if (wv.parent !== container) {
+                                                        (wv.parent as? ViewGroup)?.removeView(wv)
+                                                        container.removeAllViews()
+                                                        container.addView(wv)
+                                                    }
+                                                },
+                                                modifier = Modifier.fillMaxSize(),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
 
                         if (activeTab.errorMessage != null && activeTab.outputMode == OutputMode.WEB) {
@@ -664,6 +979,13 @@ fun BloodBrowserRoot(viewModel: BrowserViewModel) {
                         if (isEditMode && activeTab.outputMode == OutputMode.WEB) {
                             EditModeFloatingBar(
                                 isDesignMode = isDesignMode,
+                                cssAutoSaveMode = cssAutoSaveMode,
+                                onCycleCssAutoSaveMode = {
+                                    val modes = com.example.model.CssAutoSaveMode.entries
+                                    val next = modes[(modes.indexOf(cssAutoSaveMode) + 1) % modes.size]
+                                    viewModel.setCssAutoSaveMode(next)
+                                },
+                                onOpenOverrides = viewModel::openSiteOverridesScreen,
                                 onToggleDesignMode = viewModel::toggleDesignMode,
                                 onOpenCodebase = viewModel::openCodebase,
                                 onOpenReverseEngineer = viewModel::openReverseEngineer,
@@ -715,6 +1037,53 @@ fun BloodBrowserRoot(viewModel: BrowserViewModel) {
             onNewIncognitoTab = { viewModel.createTab(isIncognito = true) },
             onOpenFile = { viewModel.requestPicker(BrowserViewModel.PickerRequest.ANY_FILE) },
             onOpenScreen = viewModel::openScreen,
+            isSplitView = splitTab != null,
+            onToggleSplitView = viewModel::toggleSplitView,
+            onOpenPageTools = viewModel::openPageTools,
+        )
+    }
+
+    if (pageToolsVisible) {
+        PageToolsSheet(
+            tab = activeTab,
+            isSplitView = splitTab != null,
+            isMuted = isPageMuted,
+            pageFilter = pageFilter,
+            autoScrollSpeed = autoScrollSpeed,
+            userAgentPreset = userAgentPreset,
+            onToggleSplitView = viewModel::toggleSplitView,
+            onToggleMute = viewModel::toggleMuteMedia,
+            onCopyCleanUrl = { viewModel.copyCleanActiveUrl(context) },
+            onSaveOfflineHtml = { viewModel.saveActivePageOfflineHtml(context) },
+            onSelectFilter = viewModel::setPageFilter,
+            onSelectAutoScroll = viewModel::setAutoScrollSpeed,
+            onSelectUserAgent = viewModel::setUserAgentPreset,
+            onDismiss = viewModel::dismissPageTools,
+            devGridEnabled = devGridEnabled,
+            devA11yEnabled = devA11yEnabled,
+            devViewportPreset = devViewportPreset,
+            onToggleDevGrid = viewModel::toggleDevGrid,
+            onToggleDevA11y = viewModel::toggleDevA11y,
+            onOpenDevVitals = viewModel::openDevVitals,
+            onCopyCurl = { viewModel.copyActivePageCurl(context) },
+            onSelectViewport = viewModel::setDevViewportPreset,
+        )
+    }
+
+    val vitals = devVitalsReport
+    if (vitals != null) {
+        DevPerformanceSheet(
+            report = vitals,
+            devGridEnabled = devGridEnabled,
+            devA11yEnabled = devA11yEnabled,
+            onToggleGrid = viewModel::toggleDevGrid,
+            onToggleA11y = viewModel::toggleDevA11y,
+            onRefresh = viewModel::refreshDevVitals,
+            onCopyReport = { reportText ->
+                ExportUtils.copyToClipboard(context, "Web Vitals Audit", reportText)
+                viewModel.emitToast("Copied performance & A11y audit")
+            },
+            onDismiss = viewModel::dismissDevVitals,
         )
     }
 
@@ -722,6 +1091,19 @@ fun BloodBrowserRoot(viewModel: BrowserViewModel) {
     if (editingElement != null) {
         ElementEditorSheet(
             element = editingElement,
+            cssAutoSaveMode = cssAutoSaveMode,
+            onSelectCssAutoSaveMode = viewModel::setCssAutoSaveMode,
+            onOpenOverrides = viewModel::openSiteOverridesScreen,
+            onCopySavedRuleCss = {
+                val cssBlock = viewModel.getSavedCssBlockForElement(editingElement.selector)
+                if (cssBlock.isNotBlank()) {
+                    ExportUtils.copyToClipboard(context, "Saved CSS Rule", cssBlock)
+                    viewModel.emitToast("Copied saved CSS rule")
+                } else {
+                    viewModel.emitToast("No saved CSS edits for this element yet")
+                }
+            },
+            onClearSavedRuleCss = viewModel::clearSavedCssForSelectedElement,
             onApplyText = viewModel::applyElementText,
             onApplyInputValue = viewModel::applyElementInputValue,
             onApplyHtml = viewModel::applyElementHtml,

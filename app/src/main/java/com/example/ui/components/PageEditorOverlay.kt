@@ -24,6 +24,7 @@ import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.ArrowUpward
+import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -63,12 +64,16 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.model.CssAutoSaveMode
 import com.example.model.SelectedDomElement
 import com.example.ui.theme.JetBrainsMonoFamily
 
 @Composable
 fun EditModeFloatingBar(
     isDesignMode: Boolean,
+    cssAutoSaveMode: CssAutoSaveMode = CssAutoSaveMode.GLOBAL,
+    onCycleCssAutoSaveMode: () -> Unit = {},
+    onOpenOverrides: () -> Unit = {},
     onToggleDesignMode: () -> Unit,
     onOpenCodebase: () -> Unit,
     onOpenReverseEngineer: () -> Unit,
@@ -140,6 +145,18 @@ fun EditModeFloatingBar(
                     Text("Codebase")
                 }
                 OutlinedBarChip(
+                    icon = Icons.Outlined.AutoFixHigh,
+                    label = "Auto: ${cssAutoSaveMode.shortLabel}",
+                    onClick = onCycleCssAutoSaveMode,
+                    testTag = "edit_mode_autosave_toggle",
+                )
+                OutlinedBarChip(
+                    icon = Icons.Outlined.Code,
+                    label = "CSS Rules",
+                    onClick = onOpenOverrides,
+                    testTag = "edit_mode_overrides_button",
+                )
+                OutlinedBarChip(
                     icon = Icons.Outlined.Storage,
                     label = "DB Editor",
                     onClick = onOpenDbEditor,
@@ -205,6 +222,11 @@ private fun OutlinedBarChip(
 @Composable
 fun ElementEditorSheet(
     element: SelectedDomElement,
+    cssAutoSaveMode: CssAutoSaveMode = CssAutoSaveMode.GLOBAL,
+    onSelectCssAutoSaveMode: (CssAutoSaveMode) -> Unit = {},
+    onOpenOverrides: () -> Unit = {},
+    onCopySavedRuleCss: () -> Unit = {},
+    onClearSavedRuleCss: () -> Unit = {},
     onApplyText: (String) -> Unit,
     onApplyInputValue: (String) -> Unit,
     onApplyHtml: (String) -> Unit,
@@ -309,6 +331,87 @@ fun ElementEditorSheet(
                 }
                 TextButton(onClick = onDismiss) {
                     Text("Close")
+                }
+            }
+
+            // Auto-Save to Global/Site CSS Strip
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = if (cssAutoSaveMode != CssAutoSaveMode.OFF) {
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainer
+                },
+                border = BorderStroke(
+                    1.dp,
+                    if (cssAutoSaveMode != CssAutoSaveMode.OFF) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                    } else {
+                        MaterialTheme.colorScheme.outlineVariant
+                    },
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.AutoFixHigh,
+                        contentDescription = null,
+                        tint = if (cssAutoSaveMode != CssAutoSaveMode.OFF) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = "Auto-Save:",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    CssAutoSaveMode.entries.forEach { mode ->
+                        val selected = cssAutoSaveMode == mode
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                            modifier = Modifier
+                                .height(48.dp)
+                                .clickable { onSelectCssAutoSaveMode(mode) }
+                                .testTag("editor_autosave_${mode.name.lowercase()}"),
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = mode.shortLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.onPrimary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    TextButton(
+                        onClick = onOpenOverrides,
+                        modifier = Modifier.testTag("editor_open_overrides_button"),
+                    ) {
+                        Text("View Rules")
+                    }
                 }
             }
 
@@ -478,6 +581,8 @@ fun ElementEditorSheet(
                     CssPropertyEditorPanel(
                         element = element,
                         onApplyCss = onApplyCssProperty,
+                        onCopyRuleCss = onCopySavedRuleCss,
+                        onClearSavedCss = onClearSavedRuleCss,
                     )
                 }
 

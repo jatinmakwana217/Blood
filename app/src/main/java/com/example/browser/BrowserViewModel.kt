@@ -161,6 +161,12 @@ class BrowserViewModel(
     private val _selectedElement = MutableStateFlow<SelectedDomElement?>(null)
     val selectedElement: StateFlow<SelectedDomElement?> = _selectedElement.asStateFlow()
 
+    private val _cssAutoSaveMode = MutableStateFlow(com.example.model.CssAutoSaveMode.GLOBAL)
+    val cssAutoSaveMode: StateFlow<com.example.model.CssAutoSaveMode> = _cssAutoSaveMode.asStateFlow()
+
+    private val _autoSavedCssCache = ConcurrentHashMap<String, String>()
+    private var cssFlushJob: kotlinx.coroutines.Job? = null
+
     private val _totalBlockedAds = MutableStateFlow(0)
     val totalBlockedAds: StateFlow<Int> = _totalBlockedAds.asStateFlow()
 
@@ -208,6 +214,36 @@ class BrowserViewModel(
 
     private val _apiResponseState = MutableStateFlow<ApiResponseState?>(null)
     val apiResponseState: StateFlow<ApiResponseState?> = _apiResponseState.asStateFlow()
+
+    private val _splitTabId = MutableStateFlow<String?>(null)
+    val splitTabId: StateFlow<String?> = _splitTabId.asStateFlow()
+
+    private val _pageToolsVisible = MutableStateFlow(false)
+    val pageToolsVisible: StateFlow<Boolean> = _pageToolsVisible.asStateFlow()
+
+    private val _pageFilter = MutableStateFlow(PageFilterMode.NORMAL)
+    val pageFilter: StateFlow<PageFilterMode> = _pageFilter.asStateFlow()
+
+    private val _autoScrollSpeed = MutableStateFlow(0)
+    val autoScrollSpeed: StateFlow<Int> = _autoScrollSpeed.asStateFlow()
+
+    private val _isPageMuted = MutableStateFlow(false)
+    val isPageMuted: StateFlow<Boolean> = _isPageMuted.asStateFlow()
+
+    private val _userAgentPreset = MutableStateFlow(UserAgentPreset.DEFAULT)
+    val userAgentPreset: StateFlow<UserAgentPreset> = _userAgentPreset.asStateFlow()
+
+    private val _devGridEnabled = MutableStateFlow(false)
+    val devGridEnabled: StateFlow<Boolean> = _devGridEnabled.asStateFlow()
+
+    private val _devA11yEnabled = MutableStateFlow(false)
+    val devA11yEnabled: StateFlow<Boolean> = _devA11yEnabled.asStateFlow()
+
+    private val _devViewportPreset = MutableStateFlow(DevViewportPreset.FULL)
+    val devViewportPreset: StateFlow<DevViewportPreset> = _devViewportPreset.asStateFlow()
+
+    private val _devVitalsReport = MutableStateFlow<DevVitalsReport?>(null)
+    val devVitalsReport: StateFlow<DevVitalsReport?> = _devVitalsReport.asStateFlow()
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var tts: TextToSpeech? = null
@@ -438,6 +474,23 @@ class BrowserViewModel(
                         wv.evaluateJavascript(PageExtractors.buildDarkCssScript(true), null)
                     }
 
+                    val activeFilter = _pageFilter.value
+                    if (activeFilter != PageFilterMode.NORMAL) {
+                        wv.evaluateJavascript(BrowserPowerTools.buildPageFilterJs(activeFilter), null)
+                    }
+                    if (_isPageMuted.value) {
+                        wv.evaluateJavascript(BrowserPowerTools.buildMuteMediaJs(true), null)
+                    }
+                    if (_autoScrollSpeed.value > 0 && tabId == _activeTabId.value) {
+                        wv.evaluateJavascript(BrowserPowerTools.buildAutoScrollJs(_autoScrollSpeed.value), null)
+                    }
+                    if (_devGridEnabled.value) {
+                        wv.evaluateJavascript(DevToolsEngine.buildLayoutGridJs(true), null)
+                    }
+                    if (_devA11yEnabled.value) {
+                        wv.evaluateJavascript(DevToolsEngine.buildA11yHighlightJs(true), null)
+                    }
+
                     if (finishedUrl.startsWith("http://") || finishedUrl.startsWith("https://")) {
                         viewModelScope.launch {
                             val enabledRules = repository.getEnabledSiteOverrides()
@@ -600,7 +653,10 @@ class BrowserViewModel(
             mediaPlaybackRequiresUserGesture = false
             allowContentAccess = true
             allowFileAccess = true
-            if (desktopMode) {
+            val uaOverride = _userAgentPreset.value.uaString
+            if (uaOverride != null) {
+                userAgentString = uaOverride
+            } else if (desktopMode) {
                 userAgentString = DESKTOP_USER_AGENT
             } else {
                 userAgentString = WebSettings.getDefaultUserAgent(webView.context)
@@ -710,6 +766,15 @@ class BrowserViewModel(
             is OmniboxAction.FullPageScreenshot -> captureFullPageScreenshot(context)
             is OmniboxAction.ToggleEditMode -> toggleEditMode()
             is OmniboxAction.ToggleSiteAllowlist -> toggleAllowlistForActiveTab()
+            is OmniboxAction.ToggleSplitView -> toggleSplitView()
+            is OmniboxAction.OpenPageTools -> openPageTools()
+            is OmniboxAction.CopyCleanUrl -> copyCleanActiveUrl(context)
+            is OmniboxAction.ToggleMuteMedia -> toggleMuteMedia()
+            is OmniboxAction.OpenDevVitals -> openDevVitals()
+            is OmniboxAction.ToggleDevGrid -> toggleDevGrid()
+            is OmniboxAction.ToggleDevA11y -> toggleDevA11y()
+            is OmniboxAction.CycleViewport -> cycleDevViewportPreset()
+            is OmniboxAction.CopyPageCurl -> copyActivePageCurl(context)
         }
     }
 
@@ -940,16 +1005,21 @@ class BrowserViewModel(
         lastRecordedUrlByTab.remove(tabId)
         tabPageHosts.remove(tabId)
         if (tabId == _activeTabId.value) exitEditMode()
+        if (tabId == _splitTabId.value) _splitTabId.value = null
 
         val remaining = _tabs.value.filterNot { it.id == tabId }
         if (remaining.isEmpty()) {
             val fresh = BrowserTab(desktopMode = settings.value.defaultDesktopMode)
             _tabs.value = listOf(fresh)
             _activeTabId.value = fresh.id
+            _splitTabId.value = null
         } else {
             _tabs.value = remaining
             if (_activeTabId.value == tabId) {
                 _activeTabId.value = remaining.last().id
+            }
+            if (_splitTabId.value == _activeTabId.value) {
+                _splitTabId.value = null
             }
         }
     }
@@ -1290,6 +1360,35 @@ class BrowserViewModel(
         wv.evaluateJavascript(trimmed) { raw ->
             val decoded = PageExtractors.decodeJsString(raw).ifBlank { raw ?: "undefined" }
             appendConsoleEntry(tab.id, ConsoleLogEntry(level = ConsoleLevel.RESULT, message = decoded))
+        }
+    }
+
+    fun runCodeSnippetInActiveTab(lang: com.example.model.ConsoleLanguage, code: String) {
+        val trimmed = code.trim()
+        if (trimmed.isEmpty()) return
+        if (lang == com.example.model.ConsoleLanguage.JS) {
+            runJsInActiveTab(trimmed)
+            return
+        }
+        val tab = activeTab()
+        appendConsoleEntry(
+            tab.id,
+            ConsoleLogEntry(level = ConsoleLevel.EVAL, message = "[${lang.label}] ${trimmed.take(200)}"),
+        )
+        val wv = webViews[tab.id]
+        if (wv == null || tab.isHome) {
+            appendConsoleEntry(
+                tab.id,
+                ConsoleLogEntry(level = ConsoleLevel.WARN, message = "No active webpage loaded."),
+            )
+            return
+        }
+        val script = MultiLangCodeInjector.buildInjectSnippetJs(lang, trimmed, idSuffix = "console")
+        wv.evaluateJavascript(script) { raw ->
+            val decoded = PageExtractors.decodeJsString(raw).ifBlank { raw ?: "OK" }
+            val level = if (decoded.startsWith("ERR:")) ConsoleLevel.ERROR else ConsoleLevel.RESULT
+            appendConsoleEntry(tab.id, ConsoleLogEntry(level = level, message = decoded))
+            emitToast(decoded.take(80))
         }
     }
 
@@ -1669,11 +1768,120 @@ class BrowserViewModel(
         }
     }
 
+    fun setCssAutoSaveMode(mode: com.example.model.CssAutoSaveMode) {
+        _cssAutoSaveMode.value = mode
+        emitToast(
+            when (mode) {
+                com.example.model.CssAutoSaveMode.GLOBAL -> "Auto-saving edits to Global CSS (*)"
+                com.example.model.CssAutoSaveMode.SITE -> "Auto-saving edits to ${activeTab().displayHost} CSS"
+                com.example.model.CssAutoSaveMode.OFF -> "Auto-save CSS off (session only)"
+            },
+        )
+    }
+
+    fun openSiteOverridesScreen() {
+        _selectedElement.value = null
+        _activeScreen.value = AppScreen.OVERRIDES
+    }
+
+    private fun resolveAutoSaveTarget(): Pair<String, String>? {
+        return when (_cssAutoSaveMode.value) {
+            com.example.model.CssAutoSaveMode.OFF -> null
+            com.example.model.CssAutoSaveMode.GLOBAL -> "*" to GlobalCssAutoSaver.GLOBAL_RULE_NAME
+            com.example.model.CssAutoSaveMode.SITE -> {
+                val host = SiteOverridesInjector.extractHost(activeTab().url)
+                if (host.isBlank()) null else host to GlobalCssAutoSaver.siteRuleName(host)
+            }
+        }
+    }
+
+    private fun autoSaveCssEdit(selector: String, property: String, value: String) {
+        val cleanSel = selector.trim()
+        if (cleanSel.isEmpty()) return
+        val target = resolveAutoSaveTarget() ?: return
+        val (hostPattern, ruleName) = target
+        val existingRule = siteOverrides.value.find {
+            it.name == ruleName && it.hostPattern == hostPattern && it.kind.equals("CSS", true)
+        }
+        val baseCss = _autoSavedCssCache[ruleName] ?: existingRule?.content.orEmpty()
+        val updatedCss = GlobalCssAutoSaver.upsertProperty(
+            existingCss = baseCss,
+            selector = cleanSel,
+            property = property,
+            value = value,
+            forceImportant = true,
+        )
+        _autoSavedCssCache[ruleName] = updatedCss
+        scheduleFlushAutoCss(existingRule?.id ?: 0L, ruleName, hostPattern, updatedCss)
+    }
+
+    private fun scheduleFlushAutoCss(
+        existingId: Long,
+        ruleName: String,
+        hostPattern: String,
+        cssContent: String,
+    ) {
+        cssFlushJob?.cancel()
+        cssFlushJob = viewModelScope.launch {
+            kotlinx.coroutines.delay(250L)
+            val resolvedId = if (existingId != 0L) {
+                existingId
+            } else {
+                siteOverrides.value.find {
+                    it.name == ruleName && it.hostPattern == hostPattern && it.kind.equals("CSS", true)
+                }?.id ?: 0L
+            }
+            if (cssContent.isBlank()) {
+                if (resolvedId != 0L) repository.deleteSiteOverride(resolvedId)
+            } else {
+                repository.upsertSiteOverride(
+                    id = resolvedId,
+                    name = ruleName,
+                    hostPattern = hostPattern,
+                    kind = "CSS",
+                    content = cssContent,
+                    enabled = true,
+                )
+            }
+        }
+    }
+
+    fun clearSavedCssForSelectedElement() {
+        val sel = _selectedElement.value?.selector?.trim().orEmpty()
+        if (sel.isEmpty()) return
+        val target = resolveAutoSaveTarget() ?: ("*" to GlobalCssAutoSaver.GLOBAL_RULE_NAME)
+        val (hostPattern, ruleName) = target
+        val existingRule = siteOverrides.value.find {
+            it.name == ruleName && it.hostPattern == hostPattern && it.kind.equals("CSS", true)
+        }
+        val baseCss = _autoSavedCssCache[ruleName] ?: existingRule?.content.orEmpty()
+        val updatedCss = GlobalCssAutoSaver.removeSelector(baseCss, sel)
+        _autoSavedCssCache[ruleName] = updatedCss
+        scheduleFlushAutoCss(existingRule?.id ?: 0L, ruleName, hostPattern, updatedCss)
+        emitToast("Removed saved CSS rule for $sel")
+    }
+
+    fun getSavedCssBlockForElement(selector: String): String {
+        val cleanSel = selector.trim()
+        if (cleanSel.isEmpty()) return ""
+        val target = resolveAutoSaveTarget() ?: ("*" to GlobalCssAutoSaver.GLOBAL_RULE_NAME)
+        val (hostPattern, ruleName) = target
+        val existingRule = siteOverrides.value.find {
+            it.name == ruleName && it.hostPattern == hostPattern && it.kind.equals("CSS", true)
+        }
+        val css = _autoSavedCssCache[ruleName] ?: existingRule?.content.orEmpty()
+        return GlobalCssAutoSaver.formatSelectorBlock(cleanSel, css)
+    }
+
     fun applyElementStyle(colorHex: String?, backgroundHex: String?, fontSizePx: Int?) {
+        val sel = _selectedElement.value?.selector.orEmpty()
         webViews[_activeTabId.value]?.evaluateJavascript(
             PageEditorJs.applyStyleJs(colorHex, backgroundHex, fontSizePx),
             null,
         )
+        if (colorHex != null) autoSaveCssEdit(sel, "color", colorHex)
+        if (backgroundHex != null) autoSaveCssEdit(sel, "background-color", backgroundHex)
+        if (fontSizePx != null) autoSaveCssEdit(sel, "font-size", "${fontSizePx}px")
         _selectedElement.update { cur ->
             cur?.copy(
                 colorHex = colorHex ?: cur.colorHex,
@@ -1690,6 +1898,7 @@ class BrowserViewModel(
             return
         }
         val cleanVal = value.trim()
+        val sel = _selectedElement.value?.selector.orEmpty()
         val wv = webViews[_activeTabId.value] ?: return
         wv.evaluateJavascript(PageEditorJs.applyCssPropertyJs(prop, cleanVal, recordUndo)) { raw ->
             val updatedCss = PageExtractors.decodeJsString(raw)
@@ -1697,6 +1906,7 @@ class BrowserViewModel(
                 _selectedElement.update { cur -> cur?.copy(computedCss = updatedCss) }
             }
         }
+        autoSaveCssEdit(sel, prop, cleanVal)
         val px = cleanVal.removeSuffix("px").trim().toIntOrNull()
         _selectedElement.update { cur ->
             if (cur == null) return@update null
@@ -1726,9 +1936,16 @@ class BrowserViewModel(
     }
 
     fun hideSelectedElement() {
+        val sel = _selectedElement.value?.selector.orEmpty()
         webViews[_activeTabId.value]?.evaluateJavascript(PageEditorJs.HIDE_SELECTED_JS, null)
+        autoSaveCssEdit(sel, "display", "none")
         _selectedElement.value = null
-        emitToast("Element hidden (tap Undo to restore)")
+        val savedNote = if (_cssAutoSaveMode.value != com.example.model.CssAutoSaveMode.OFF) {
+            " & saved to ${_cssAutoSaveMode.value.shortLabel}"
+        } else {
+            ""
+        }
+        emitToast("Element hidden$savedNote (tap Undo to restore)")
     }
 
     fun deleteSelectedElement() {
@@ -1904,10 +2121,51 @@ class BrowserViewModel(
         }
     }
 
+    fun createCodebaseFile(
+        fileName: String,
+        kind: com.example.model.CodebaseFileKind,
+        initialContent: String,
+    ) {
+        val safeName = fileName.trim().ifBlank { "custom.js" }
+        val ext = safeName.substringAfterLast('.', kind.extension)
+        val id = "custom:${System.currentTimeMillis()}:$safeName"
+        val entry = com.example.model.CodebaseFileEntry(
+            id = id,
+            path = "custom/$safeName",
+            name = safeName,
+            kind = kind,
+            isInline = true,
+            isLoaded = true,
+            isModified = true,
+            isCreatedLocally = true,
+            customExt = ext,
+            sizeBytes = initialContent.toByteArray(Charsets.UTF_8).size.toLong(),
+            originalContent = "",
+            content = initialContent,
+        )
+        _codebaseState.update { state ->
+            state.copy(
+                files = listOf(entry) + state.files,
+                selectedFileId = entry.id,
+            )
+        }
+        emitToast("Created $safeName")
+    }
+
     fun applyCodebaseFileLive(file: com.example.model.CodebaseFileEntry, editedContent: String) {
         val wv = webViews[_activeTabId.value] ?: return
         val js = when (file.kind) {
-            com.example.model.CodebaseFileKind.HTML -> SiteCodebaseEngine.applyHtmlPatchJs(editedContent)
+            com.example.model.CodebaseFileKind.HTML -> {
+                if (file.isCreatedLocally) {
+                    MultiLangCodeInjector.buildInjectSnippetJs(
+                        com.example.model.ConsoleLanguage.HTML,
+                        editedContent,
+                        idSuffix = file.id,
+                    )
+                } else {
+                    SiteCodebaseEngine.applyHtmlPatchJs(editedContent)
+                }
+            }
             com.example.model.CodebaseFileKind.CSS -> SiteCodebaseEngine.applyCssPatchJs(
                 fileId = file.id,
                 sourceUrl = file.url,
@@ -1916,7 +2174,41 @@ class BrowserViewModel(
                 newCss = editedContent,
             )
             com.example.model.CodebaseFileKind.JS -> SiteCodebaseEngine.applyJsPatchJs(editedContent)
-            else -> return
+            com.example.model.CodebaseFileKind.SVG -> {
+                if (file.isInline && file.inlineIndex >= 0 && !file.isCreatedLocally) {
+                    MultiLangCodeInjector.buildReplaceSvgJs(file.inlineIndex, editedContent)
+                } else {
+                    MultiLangCodeInjector.buildInjectSnippetJs(
+                        com.example.model.ConsoleLanguage.SVG,
+                        editedContent,
+                        idSuffix = file.id,
+                    )
+                }
+            }
+            com.example.model.CodebaseFileKind.MARKDOWN -> MultiLangCodeInjector.buildInjectSnippetJs(
+                com.example.model.ConsoleLanguage.MARKDOWN,
+                editedContent,
+                idSuffix = file.id,
+            )
+            com.example.model.CodebaseFileKind.JSON -> MultiLangCodeInjector.buildInjectSnippetJs(
+                com.example.model.ConsoleLanguage.JSON,
+                editedContent,
+                idSuffix = file.id,
+            )
+            com.example.model.CodebaseFileKind.XML -> MultiLangCodeInjector.buildInjectSnippetJs(
+                com.example.model.ConsoleLanguage.XML,
+                editedContent,
+                idSuffix = file.id,
+            )
+            com.example.model.CodebaseFileKind.GLSL -> MultiLangCodeInjector.buildInjectSnippetJs(
+                com.example.model.ConsoleLanguage.GLSL,
+                editedContent,
+                idSuffix = file.id,
+            )
+            else -> {
+                emitToast(MultiLangCodeInjector.runtimeLabel(file.name, file.kind))
+                return
+            }
         }
         wv.evaluateJavascript(js) { raw ->
             val result = PageExtractors.decodeJsString(raw)
@@ -1930,7 +2222,7 @@ class BrowserViewModel(
                         },
                     )
                 }
-                emitToast("Applied ${file.name} live to website")
+                emitToast(result.takeIf { it.startsWith("OK:") }?.removePrefix("OK:")?.trim() ?: "Applied ${file.name} live to website")
             }
         }
     }
@@ -2615,6 +2907,228 @@ class BrowserViewModel(
                 content = bp.rawJson.ifBlank { report },
             )
             emitToast("Saved site blueprint to Extracts")
+        }
+    }
+
+    fun openPageTools() {
+        _pageToolsVisible.value = true
+    }
+
+    fun dismissPageTools() {
+        _pageToolsVisible.value = false
+    }
+
+    fun toggleSplitView() {
+        val currentSplit = _splitTabId.value
+        val activeId = _activeTabId.value
+        if (currentSplit != null) {
+            _splitTabId.value = null
+            emitToast("Split view closed")
+            return
+        }
+        val otherTab = _tabs.value.firstOrNull { it.id != activeId }
+        val targetId = if (otherTab != null) {
+            otherTab.id
+        } else {
+            val fresh = BrowserTab(desktopMode = settings.value.defaultDesktopMode)
+            _tabs.update { it + fresh }
+            fresh.id
+        }
+        _splitTabId.value = targetId
+        _activeScreen.value = AppScreen.BROWSER
+        emitToast("Split view enabled")
+    }
+
+    fun swapSplitTabs() {
+        val splitId = _splitTabId.value ?: return
+        val activeId = _activeTabId.value
+        if (splitId == activeId || _tabs.value.none { it.id == splitId }) return
+        exitEditMode()
+        _activeTabId.value = splitId
+        _splitTabId.value = activeId
+    }
+
+    fun closeSplitView() {
+        _splitTabId.value = null
+    }
+
+    fun setPageFilter(mode: PageFilterMode) {
+        _pageFilter.value = mode
+        val js = BrowserPowerTools.buildPageFilterJs(mode)
+        webViews.values.forEach { wv -> wv.evaluateJavascript(js, null) }
+        emitToast(if (mode == PageFilterMode.NORMAL) "Visual filter reset" else "Filter: ${mode.label}")
+    }
+
+    fun setAutoScrollSpeed(speedPxPerTick: Int) {
+        _autoScrollSpeed.value = speedPxPerTick.coerceAtLeast(0)
+        val wv = webViews[_activeTabId.value]
+        if (wv == null) {
+            emitToast("Open a webpage to use auto-scroll")
+            return
+        }
+        wv.evaluateJavascript(BrowserPowerTools.buildAutoScrollJs(_autoScrollSpeed.value), null)
+        emitToast(if (_autoScrollSpeed.value <= 0) "Auto-scroll stopped" else "Auto-scroll started")
+    }
+
+    fun toggleMuteMedia() {
+        val next = !_isPageMuted.value
+        _isPageMuted.value = next
+        val js = BrowserPowerTools.buildMuteMediaJs(next)
+        webViews.values.forEach { wv -> wv.evaluateJavascript(js, null) }
+        emitToast(if (next) "Page audio & video muted" else "Page audio & video unmuted")
+    }
+
+    fun copyCleanActiveUrl(context: Context) {
+        val rawUrl = activeTab().url
+        if (rawUrl.isBlank() || activeTab().isHome) {
+            emitToast("No active page URL to clean")
+            return
+        }
+        val clean = BrowserPowerTools.stripTrackingParams(rawUrl)
+        val removed = BrowserPowerTools.removedTrackingCount(rawUrl)
+        ExportUtils.copyToClipboard(context, "Clean URL", clean)
+        emitToast(
+            if (removed > 0) "Copied clean URL (removed $removed tracker${if (removed == 1) "" else "s"})"
+            else "Copied URL (already clean)",
+        )
+    }
+
+    fun saveActivePageOfflineHtml(context: Context) {
+        val tab = activeTab()
+        val wv = webViews[tab.id]
+        if (tab.isHome || wv == null) {
+            emitToast("Open a webpage first")
+            return
+        }
+        wv.evaluateJavascript(BrowserPowerTools.buildCaptureOfflineHtmlJs()) { raw ->
+            val html = PageExtractors.decodeJsString(raw)
+            if (html.isBlank() || html.startsWith("ERR:")) {
+                emitToast("Could not capture page HTML")
+                return@evaluateJavascript
+            }
+            val safeTitle = tab.displayHost.ifBlank { "page" }
+            val ok = ExportUtils.shareExportFile(
+                context = context,
+                title = "$safeTitle-offline",
+                extension = "html",
+                mimeType = "text/html",
+                content = html,
+            )
+            if (ok) {
+                emitToast("Saved offline HTML snapshot")
+            } else {
+                ExportUtils.copyToClipboard(context, "Offline HTML", html)
+                emitToast("Copied offline HTML to clipboard")
+            }
+        }
+    }
+
+    fun setUserAgentPreset(preset: UserAgentPreset) {
+        _userAgentPreset.value = preset
+        val active = activeTab()
+        val wv = webViews[active.id]
+        if (wv != null) {
+            applySettingsToWebView(wv, settings.value, active.desktopMode, active.isIncognito)
+            if (!active.isHome) {
+                loadStartTimes[active.id] = System.currentTimeMillis()
+                wv.reload()
+            }
+        }
+        emitToast("Identity: ${preset.label}")
+    }
+
+    fun toggleDevGrid() {
+        val next = !_devGridEnabled.value
+        _devGridEnabled.value = next
+        val js = DevToolsEngine.buildLayoutGridJs(next)
+        webViews.values.forEach { it.evaluateJavascript(js, null) }
+        emitToast(if (next) "Layout grid overlay ON" else "Layout grid overlay OFF")
+    }
+
+    fun toggleDevA11y() {
+        val next = !_devA11yEnabled.value
+        _devA11yEnabled.value = next
+        val js = DevToolsEngine.buildA11yHighlightJs(next)
+        val activeWv = webViews[_activeTabId.value]
+        if (activeWv != null && next) {
+            activeWv.evaluateJavascript(js) { raw ->
+                val result = PageExtractors.decodeJsString(raw)
+                val count = result.substringAfter("ON:", "0").toIntOrNull() ?: 0
+                emitToast(if (count > 0) "A11y overlay ON ($count flagged)" else "A11y overlay ON (0 issues flagged)")
+            }
+            webViews.forEach { (id, wv) ->
+                if (id != _activeTabId.value) wv.evaluateJavascript(js, null)
+            }
+        } else {
+            webViews.values.forEach { it.evaluateJavascript(js, null) }
+            emitToast(if (next) "A11y overlay ON" else "A11y overlay OFF")
+        }
+    }
+
+    fun setDevViewportPreset(preset: DevViewportPreset) {
+        _devViewportPreset.value = preset
+        emitToast(if (preset == DevViewportPreset.FULL) "Viewport: Full width" else "Viewport: ${preset.label}")
+    }
+
+    fun cycleDevViewportPreset() {
+        val values = DevViewportPreset.entries
+        val nextIdx = (values.indexOf(_devViewportPreset.value) + 1) % values.size
+        setDevViewportPreset(values[nextIdx])
+    }
+
+    fun openDevVitals() {
+        val tab = activeTab()
+        val wv = webViews[tab.id]
+        if (tab.isHome || wv == null) {
+            emitToast("Open a webpage to profile performance")
+            return
+        }
+        _devVitalsReport.value = DevVitalsReport(url = tab.url, isLoading = true)
+        refreshDevVitals()
+    }
+
+    fun refreshDevVitals() {
+        val tab = activeTab()
+        val wv = webViews[tab.id]
+        if (tab.isHome || wv == null) {
+            _devVitalsReport.value = DevVitalsReport(errorMessage = "Open a webpage first.")
+            return
+        }
+        _devVitalsReport.value = (_devVitalsReport.value ?: DevVitalsReport(url = tab.url)).copy(
+            url = tab.url,
+            isLoading = true,
+            errorMessage = null,
+        )
+        wv.evaluateJavascript(DevToolsEngine.buildCollectVitalsJs()) { raw ->
+            val decoded = PageExtractors.decodeJsString(raw)
+            _devVitalsReport.value = DevToolsEngine.parseVitalsReport(decoded)
+        }
+    }
+
+    fun dismissDevVitals() {
+        _devVitalsReport.value = null
+    }
+
+    fun copyActivePageCurl(context: Context) {
+        val tab = activeTab()
+        if (tab.isHome || tab.url.isBlank()) {
+            emitToast("Open a webpage to copy cURL")
+            return
+        }
+        val ua = _userAgentPreset.value.uaString ?: if (tab.desktopMode) DESKTOP_USER_AGENT else null
+        val cmd = DevToolsEngine.buildCurlCommand(tab.url, "GET", ua)
+        ExportUtils.copyToClipboard(context, "cURL", cmd)
+        emitToast("Copied cURL command")
+    }
+
+    fun clearActiveNetworkLogs() {
+        val tabId = _activeTabId.value
+        clearPendingNetworkBuffers(tabId)
+        updateTab(tabId) {
+            it.copy(
+                networkLogs = emptyList(),
+                telemetry = it.telemetry.copy(totalRequests = 0, blockedCount = 0),
+            )
         }
     }
 

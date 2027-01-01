@@ -26,17 +26,23 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Css
 import androidx.compose.material.icons.outlined.DataObject
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Html
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Javascript
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.ShapeLine
+import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -44,6 +50,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -65,6 +72,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.browser.MultiLangCodeInjector
 import com.example.browser.PageExtractors
 import com.example.model.BrowserTab
 import com.example.model.CodebaseFileEntry
@@ -80,6 +88,7 @@ fun CodebaseExplorerScreen(
     state: CodebaseState,
     onRescan: () -> Unit,
     onSelectFile: (CodebaseFileEntry) -> Unit,
+    onCreateFile: (fileName: String, kind: CodebaseFileKind, initialContent: String) -> Unit,
     onUpdateDraft: (fileId: String, content: String) -> Unit,
     onApplyLive: (CodebaseFileEntry, String) -> Unit,
     onSaveAsOverride: (CodebaseFileEntry, String) -> Unit,
@@ -91,6 +100,7 @@ fun CodebaseExplorerScreen(
     onBack: () -> Unit,
 ) {
     var viewingFileOnCompact by remember { mutableStateOf(false) }
+    var showCreateDialog by remember { mutableStateOf(false) }
     val selectedFile = remember(state.files, state.selectedFileId) {
         state.files.find { it.id == state.selectedFileId }
     }
@@ -141,6 +151,16 @@ fun CodebaseExplorerScreen(
                 },
                 actions = {
                     if (!tab.isHome) {
+                        IconButton(
+                            onClick = { showCreateDialog = true },
+                            modifier = Modifier.testTag("codebase_new_file_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Add,
+                                contentDescription = "Create new code file",
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
                         IconButton(
                             onClick = onRescan,
                             enabled = !state.isDiscovering,
@@ -295,6 +315,17 @@ fun CodebaseExplorerScreen(
             }
         }
     }
+
+    if (showCreateDialog) {
+        CreateCodebaseFileDialog(
+            onDismiss = { showCreateDialog = false },
+            onCreate = { fileName, kind, code ->
+                onCreateFile(fileName, kind, code)
+                showCreateDialog = false
+                viewingFileOnCompact = true
+            },
+        )
+    }
 }
 
 @Composable
@@ -305,7 +336,7 @@ private fun CodebaseFileListPane(
     modifier: Modifier = Modifier,
 ) {
     var query by remember { mutableStateOf("") }
-    var filterIdx by remember { mutableIntStateOf(0) } // 0=All, 1=HTML, 2=JS, 3=CSS, 4=JSON, 5=Assets, 6=Modified
+    var filterIdx by remember { mutableIntStateOf(0) } // 0=All, 1=HTML, 2=JS, 3=CSS, 4=SVG, 5=JSON, 6=XML, 7=MD, 8=GLSL, 9=Code, 10=Assets, 11=Modified
 
     val filtered by remember(files, query, filterIdx) {
         derivedStateOf {
@@ -315,9 +346,14 @@ private fun CodebaseFileListPane(
                     1 -> f.kind == CodebaseFileKind.HTML
                     2 -> f.kind == CodebaseFileKind.JS
                     3 -> f.kind == CodebaseFileKind.CSS
-                    4 -> f.kind == CodebaseFileKind.JSON
-                    5 -> f.kind == CodebaseFileKind.ASSET
-                    6 -> f.isModified
+                    4 -> f.kind == CodebaseFileKind.SVG
+                    5 -> f.kind == CodebaseFileKind.JSON
+                    6 -> f.kind == CodebaseFileKind.XML
+                    7 -> f.kind == CodebaseFileKind.MARKDOWN
+                    8 -> f.kind == CodebaseFileKind.GLSL
+                    9 -> f.kind == CodebaseFileKind.CUSTOM
+                    10 -> f.kind == CodebaseFileKind.ASSET
+                    11 -> f.isModified
                     else -> true
                 }
                 val matchText = q.isEmpty() ||
@@ -392,7 +428,12 @@ private fun CodebaseFileListPane(
                 "HTML",
                 "JS",
                 "CSS",
+                "SVG",
                 "JSON",
+                "XML",
+                "MD",
+                "GLSL",
+                "Code",
                 "Assets",
                 "Modified ($modifiedCount)",
             )
@@ -456,7 +497,12 @@ private fun CodebaseFileListPane(
                                     CodebaseFileKind.HTML -> Icons.Outlined.Html
                                     CodebaseFileKind.JS -> Icons.Outlined.Javascript
                                     CodebaseFileKind.CSS -> Icons.Outlined.Css
+                                    CodebaseFileKind.SVG -> Icons.Outlined.ShapeLine
                                     CodebaseFileKind.JSON -> Icons.Outlined.DataObject
+                                    CodebaseFileKind.XML -> Icons.Outlined.Code
+                                    CodebaseFileKind.MARKDOWN -> Icons.Outlined.Description
+                                    CodebaseFileKind.GLSL -> Icons.Outlined.Terminal
+                                    CodebaseFileKind.CUSTOM -> Icons.Outlined.Code
                                     CodebaseFileKind.ASSET -> Icons.Outlined.Image
                                 },
                                 contentDescription = file.kind.label,
@@ -494,7 +540,11 @@ private fun CodebaseFileListPane(
                                 }
                                 val meta = buildList {
                                     add(file.kind.label)
-                                    if (file.isInline) add("INLINE") else add("EXT")
+                                    when {
+                                        file.isCreatedLocally -> add("NEW")
+                                        file.isInline -> add("INLINE")
+                                        else -> add("EXT")
+                                    }
                                     if (file.sizeBytes > 0) add(PageExtractors.formatBytes(file.sizeBytes.toInt()))
                                 }.joinToString(" • ")
                                 Text(
@@ -516,4 +566,95 @@ private fun CodebaseFileListPane(
             }
         }
     }
+}
+
+@Composable
+private fun CreateCodebaseFileDialog(
+    onDismiss: () -> Unit,
+    onCreate: (fileName: String, kind: CodebaseFileKind, initialContent: String) -> Unit,
+) {
+    var fileName by remember { mutableStateOf("custom.js") }
+    val detected = remember(fileName) { MultiLangCodeInjector.detectLanguageFromFileName(fileName) }
+    val kind = detected.first
+    val runtimeInfo = remember(fileName, kind) { MultiLangCodeInjector.runtimeLabel(fileName, kind) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "New Website Code File",
+                fontFamily = SpaceGroteskFamily,
+                fontWeight = FontWeight.Bold,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Pick any language preset or enter any filename & extension:",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    MultiLangCodeInjector.newFilePresets.forEach { (presetName, chipLabel, _) ->
+                        AssistChip(
+                            onClick = { fileName = presetName },
+                            label = { Text(chipLabel) },
+                            modifier = Modifier.testTag("new_file_preset_${chipLabel.lowercase()}"),
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = fileName,
+                    onValueChange = { fileName = it },
+                    label = { Text("File name") },
+                    placeholder = { Text("e.g. app.js, theme.css, widget.html, api.py") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("new_file_name_input"),
+                )
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = "${kind.label} • $runtimeInfo",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
+                        color = if (MultiLangCodeInjector.isBrowserExecutable(fileName, kind)) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.padding(10.dp),
+                    )
+                }
+            }
+        },
+        dismissButton = {
+            OutlinedButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("new_file_cancel_button"),
+            ) {
+                Text("Cancel")
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val safeName = fileName.trim().ifBlank { "custom.js" }
+                    val finalKind = MultiLangCodeInjector.detectLanguageFromFileName(safeName).first
+                    val starter = MultiLangCodeInjector.starterCodeFor(finalKind, safeName)
+                    onCreate(safeName, finalKind, starter)
+                },
+                enabled = fileName.isNotBlank(),
+                modifier = Modifier.testTag("new_file_create_button"),
+            ) {
+                Text("Create & Open")
+            }
+        },
+    )
 }

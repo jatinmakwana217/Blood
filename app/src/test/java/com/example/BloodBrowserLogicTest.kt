@@ -378,4 +378,194 @@ class BloodBrowserLogicTest {
         assertEquals("Authorization" to "Bearer abc:123", headers[1])
         assertEquals("https://api.example.com/v1", com.example.browser.ApiWorkbenchEngine.normalizeUrl("api.example.com/v1"))
     }
+
+    @Test
+    fun multiLanguageCodeInjectorWorks() {
+        val (svgKind, svgExt) = com.example.browser.MultiLangCodeInjector.detectLanguageFromFileName("logo.svg")
+        assertEquals(com.example.model.CodebaseFileKind.SVG, svgKind)
+        assertEquals("svg", svgExt)
+        assertTrue(com.example.browser.MultiLangCodeInjector.isBrowserExecutable("logo.svg", svgKind))
+
+        val (pyKind, _) = com.example.browser.MultiLangCodeInjector.detectLanguageFromFileName("server.py")
+        assertEquals(com.example.model.CodebaseFileKind.CUSTOM, pyKind)
+        assertFalse(com.example.browser.MultiLangCodeInjector.isBrowserExecutable("server.py", pyKind))
+        assertTrue(com.example.browser.MultiLangCodeInjector.runtimeLabel("server.py", pyKind).contains("Python"))
+
+        val (mdKind, _) = com.example.browser.MultiLangCodeInjector.detectLanguageFromFileName("notes.md")
+        assertEquals(com.example.model.CodebaseFileKind.MARKDOWN, mdKind)
+
+        val mdHtml = com.example.browser.MultiLangCodeInjector.markdownToHtml("# Title\n- **Bold**\n<script>bad()</script>")
+        assertTrue(mdHtml.contains("<h1>Title</h1>"))
+        assertTrue(mdHtml.contains("<strong>Bold</strong>"))
+        assertFalse(mdHtml.contains("<script>"))
+        assertTrue(mdHtml.contains("&lt;script&gt;"))
+
+        val cssJs = com.example.browser.MultiLangCodeInjector.buildInjectSnippetJs(
+            com.example.model.ConsoleLanguage.CSS,
+            "body { color: red; }",
+        )
+        assertTrue(cssJs.contains("__blood_inject_css_console"))
+
+        val workerJs = com.example.browser.MultiLangCodeInjector.buildInjectSnippetJs(
+            com.example.model.ConsoleLanguage.WORKER,
+            "postMessage(1);",
+        )
+        assertTrue(workerJs.contains("new Worker"))
+
+        val svgReplace = com.example.browser.MultiLangCodeInjector.buildReplaceSvgJs(0, "<svg></svg>")
+        assertTrue(svgReplace.contains("replaceChild"))
+    }
+
+    @Test
+    fun globalCssAutoSaverMergesAndRemovesRules() {
+        var css = com.example.browser.GlobalCssAutoSaver.upsertProperty(
+            existingCss = "",
+            selector = "h1.hero",
+            property = "color",
+            value = "#F43F5E",
+        )
+        assertTrue(css.contains("h1.hero"))
+        assertTrue(css.contains("color: #F43F5E !important;"))
+
+        css = com.example.browser.GlobalCssAutoSaver.upsertProperty(
+            existingCss = css,
+            selector = "h1.hero",
+            property = "font-size",
+            value = "32px !important",
+        )
+        assertTrue(css.contains("font-size: 32px !important;"))
+        assertFalse(css.contains("!important !important"))
+        assertEquals(2, com.example.browser.GlobalCssAutoSaver.selectorRuleCount(css, "h1.hero"))
+
+        css = com.example.browser.GlobalCssAutoSaver.upsertProperty(
+            existingCss = css,
+            selector = "nav",
+            property = "display",
+            value = "none",
+        )
+        assertEquals(2, com.example.browser.GlobalCssAutoSaver.countRules(css))
+
+        val block = com.example.browser.GlobalCssAutoSaver.formatSelectorBlock("h1.hero", css)
+        assertTrue(block.startsWith("h1.hero {"))
+        assertTrue(block.contains("color: #F43F5E !important;"))
+
+        css = com.example.browser.GlobalCssAutoSaver.removeSelector(css, "h1.hero")
+        assertEquals(1, com.example.browser.GlobalCssAutoSaver.countRules(css))
+        assertFalse(css.contains("h1.hero"))
+        assertTrue(css.contains("nav"))
+    }
+
+    @Test
+    fun browserPowerToolsAndCommandsWork() {
+        val dirtyUrl = "https://example.com/article?id=42&utm_source=x&fbclid=abc123&gclid=xyz#section"
+        assertEquals(
+            "https://example.com/article?id=42#section",
+            com.example.browser.BrowserPowerTools.stripTrackingParams(dirtyUrl),
+        )
+        assertEquals(3, com.example.browser.BrowserPowerTools.removedTrackingCount(dirtyUrl))
+
+        val onlyTrackers = "https://example.com/post?utm_campaign=fall&si=token"
+        assertEquals(
+            "https://example.com/post",
+            com.example.browser.BrowserPowerTools.stripTrackingParams(onlyTrackers),
+        )
+        assertEquals(2, com.example.browser.BrowserPowerTools.removedTrackingCount(onlyTrackers))
+
+        assertEquals(0, com.example.browser.BrowserPowerTools.estimateReadingTimeMinutes(0))
+        assertEquals(1, com.example.browser.BrowserPowerTools.estimateReadingTimeMinutes(150))
+        assertEquals(3, com.example.browser.BrowserPowerTools.estimateReadingTimeMinutes(450))
+
+        val sepiaJs = com.example.browser.BrowserPowerTools.buildPageFilterJs(
+            com.example.browser.PageFilterMode.SEPIA,
+        )
+        assertTrue(sepiaJs.contains("__blood_visual_filter"))
+        assertTrue(sepiaJs.contains("sepia("))
+
+        val resetJs = com.example.browser.BrowserPowerTools.buildPageFilterJs(
+            com.example.browser.PageFilterMode.NORMAL,
+        )
+        assertTrue(resetJs.contains("removeChild"))
+
+        val scrollJs = com.example.browser.BrowserPowerTools.buildAutoScrollJs(4)
+        assertTrue(scrollJs.contains("__bloodScrollTimer"))
+        assertTrue(scrollJs.contains("RUNNING:4"))
+        assertTrue(com.example.browser.BrowserPowerTools.buildAutoScrollJs(0).contains("STOPPED"))
+
+        assertTrue(com.example.browser.BrowserPowerTools.buildMuteMediaJs(true).contains("e.muted = true"))
+        assertTrue(com.example.browser.BrowserPowerTools.buildMuteMediaJs(false).contains("e.muted = false"))
+
+        assertEquals(OmniboxAction.ToggleSplitView, UrlAndCommandParser.parse("split", SearchEngine.DUCKDUCKGO))
+        assertEquals(OmniboxAction.ToggleSplitView, UrlAndCommandParser.parse("dual", SearchEngine.DUCKDUCKGO))
+        assertEquals(OmniboxAction.OpenPageTools, UrlAndCommandParser.parse("tools", SearchEngine.DUCKDUCKGO))
+        assertEquals(OmniboxAction.OpenPageTools, UrlAndCommandParser.parse("filters", SearchEngine.DUCKDUCKGO))
+        assertEquals(OmniboxAction.CopyCleanUrl, UrlAndCommandParser.parse("clean", SearchEngine.DUCKDUCKGO))
+        assertEquals(OmniboxAction.ToggleMuteMedia, UrlAndCommandParser.parse("mute", SearchEngine.DUCKDUCKGO))
+    }
+
+    @Test
+    fun devToolsEngineAndCommandsWork() {
+        val gridOn = com.example.browser.DevToolsEngine.buildLayoutGridJs(true)
+        assertTrue(gridOn.contains("__blood_dev_layout_grid"))
+        assertTrue(gridOn.contains("outline:"))
+        assertTrue(com.example.browser.DevToolsEngine.buildLayoutGridJs(false).contains("OFF"))
+
+        val a11yOn = com.example.browser.DevToolsEngine.buildA11yHighlightJs(true)
+        assertTrue(a11yOn.contains("data-blood-a11y"))
+        assertTrue(a11yOn.contains("missing-alt"))
+        assertTrue(com.example.browser.DevToolsEngine.buildA11yHighlightJs(false).contains("OFF:0"))
+
+        val sampleRaw = """
+            URL=https://example.com/
+            TTFB=120
+            FCP=450
+            DOMINT=520
+            LOAD=890
+            BYTES=102400
+            RESCOUNT=12
+            DOMNODES=340
+            HEAP=14.5
+            RES=https://example.com/app.js	script	240	48000
+            A11Y=HIGH	Images missing alt text	2	Add alt attributes.
+        """.trimIndent()
+        val parsed = com.example.browser.DevToolsEngine.parseVitalsReport(sampleRaw)
+        assertEquals("https://example.com/", parsed.url)
+        assertEquals(120, parsed.ttfbMs)
+        assertEquals(450, parsed.fcpMs)
+        assertEquals(890, parsed.loadCompleteMs)
+        assertEquals(102400L, parsed.totalTransferBytes)
+        assertEquals(12, parsed.resourceCount)
+        assertEquals(340, parsed.domNodeCount)
+        assertEquals(1, parsed.slowestResources.size)
+        assertEquals("script", parsed.slowestResources.first().type)
+        assertEquals(1, parsed.a11yIssues.size)
+        assertEquals("HIGH", parsed.a11yIssues.first().severity)
+        assertEquals(2, parsed.a11yIssues.first().count)
+
+        val curl = com.example.browser.DevToolsEngine.buildCurlCommand(
+            url = "https://api.example.com/items?a=1&b='2'",
+            method = "GET",
+            userAgent = "BloodTest/1.0",
+        )
+        assertTrue(curl.startsWith("curl -i -X GET"))
+        assertTrue(curl.contains("User-Agent: BloodTest/1.0"))
+        assertTrue(curl.contains("'\"'\"'"))
+
+        val fetch = com.example.browser.DevToolsEngine.buildFetchSnippet("https://api.example.com/\"test\"")
+        assertTrue(fetch.contains("fetch(\"https://api.example.com/\\\"test\\\"\")"))
+
+        val logs = listOf(
+            com.example.model.NetworkLogEntry(url = "https://example.com/a\"b", host = "example.com", type = "fetch", blocked = false, timestampMs = 100L),
+            com.example.model.NetworkLogEntry(url = "https://ads.example.com/x.js", host = "ads.example.com", type = "script", blocked = true, timestampMs = 200L),
+        )
+        val json = com.example.browser.DevToolsEngine.buildNetworkJsonExport(logs)
+        assertTrue(json.contains("\"url\": \"https://example.com/a\\\"b\""))
+        assertTrue(json.contains("\"blocked\": true"))
+
+        assertEquals(OmniboxAction.OpenDevVitals, UrlAndCommandParser.parse("vitals", SearchEngine.DUCKDUCKGO))
+        assertEquals(OmniboxAction.OpenDevVitals, UrlAndCommandParser.parse("perf", SearchEngine.DUCKDUCKGO))
+        assertEquals(OmniboxAction.ToggleDevGrid, UrlAndCommandParser.parse("grid", SearchEngine.DUCKDUCKGO))
+        assertEquals(OmniboxAction.ToggleDevA11y, UrlAndCommandParser.parse("a11y", SearchEngine.DUCKDUCKGO))
+        assertEquals(OmniboxAction.CycleViewport, UrlAndCommandParser.parse("viewport", SearchEngine.DUCKDUCKGO))
+        assertEquals(OmniboxAction.CopyPageCurl, UrlAndCommandParser.parse("curl", SearchEngine.DUCKDUCKGO))
+    }
 }

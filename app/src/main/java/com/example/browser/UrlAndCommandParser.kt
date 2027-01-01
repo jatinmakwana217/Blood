@@ -34,6 +34,15 @@ sealed interface OmniboxAction {
     data object OpenSiteScanner : OmniboxAction
     data object OpenCodebase : OmniboxAction
     data object OpenApiTester : OmniboxAction
+    data object ToggleSplitView : OmniboxAction
+    data object OpenPageTools : OmniboxAction
+    data object CopyCleanUrl : OmniboxAction
+    data object ToggleMuteMedia : OmniboxAction
+    data object OpenDevVitals : OmniboxAction
+    data object ToggleDevGrid : OmniboxAction
+    data object ToggleDevA11y : OmniboxAction
+    data object CycleViewport : OmniboxAction
+    data object CopyPageCurl : OmniboxAction
 }
 
 object UrlAndCommandParser {
@@ -98,6 +107,15 @@ object UrlAndCommandParser {
             "code", "codebase", "ide", "src", "repo" -> if (arg.isEmpty()) return OmniboxAction.OpenCodebase
             "overrides", "userscripts", "rules" -> if (arg.isEmpty()) return OmniboxAction.OpenScreen(AppScreen.OVERRIDES)
             "api", "rest", "http", "postman" -> if (arg.isEmpty()) return OmniboxAction.OpenApiTester
+            "split", "dual" -> if (arg.isEmpty()) return OmniboxAction.ToggleSplitView
+            "tools", "filter", "filters", "scroll", "ua" -> if (arg.isEmpty()) return OmniboxAction.OpenPageTools
+            "clean", "sanitize" -> if (arg.isEmpty()) return OmniboxAction.CopyCleanUrl
+            "mute", "unmute" -> if (arg.isEmpty()) return OmniboxAction.ToggleMuteMedia
+            "vitals", "perf", "metrics", "audit" -> if (arg.isEmpty()) return OmniboxAction.OpenDevVitals
+            "grid", "outlines", "wireframe", "boxes" -> if (arg.isEmpty()) return OmniboxAction.ToggleDevGrid
+            "a11y", "accessibility" -> if (arg.isEmpty()) return OmniboxAction.ToggleDevA11y
+            "viewport", "responsive", "resize" -> if (arg.isEmpty()) return OmniboxAction.CycleViewport
+            "curl" -> if (arg.isEmpty()) return OmniboxAction.CopyPageCurl
             "js" -> {
                 if (arg.equals("on", true) || arg.equals("true", true)) return OmniboxAction.SetJavaScript(true)
                 if (arg.equals("off", true) || arg.equals("false", true)) return OmniboxAction.SetJavaScript(false)

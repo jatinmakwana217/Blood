@@ -147,6 +147,32 @@ object SiteCodebaseEngine {
                                 isLoaded: true,
                                 content: body.slice(0, 120000)
                             });
+                        } else if (type.indexOf('shader') !== -1 || type.indexOf('glsl') !== -1) {
+                            files.push({
+                                id: 'glsl:inline:' + rawIdx,
+                                path: 'shaders/shader-' + (rawIdx + 1) + '.glsl',
+                                name: 'shader-' + (rawIdx + 1) + '.glsl',
+                                kind: 'GLSL',
+                                url: '',
+                                isInline: true,
+                                inlineIndex: rawIdx,
+                                sizeBytes: body.length,
+                                isLoaded: true,
+                                content: body.slice(0, 60000)
+                            });
+                        } else if (type.indexOf('xml') !== -1) {
+                            files.push({
+                                id: 'xml:inline:' + rawIdx,
+                                path: 'data/inline-' + (rawIdx + 1) + '.xml',
+                                name: 'inline-' + (rawIdx + 1) + '.xml',
+                                kind: 'XML',
+                                url: '',
+                                isInline: true,
+                                inlineIndex: rawIdx,
+                                sizeBytes: body.length,
+                                isLoaded: true,
+                                content: body.slice(0, 120000)
+                            });
                         } else {
                             inlineJsIdx++;
                             files.push({
@@ -163,6 +189,25 @@ object SiteCodebaseEngine {
                             });
                         }
                     }
+                });
+
+                // 3b. Inline SVG vector graphics
+                var svgs = Array.prototype.slice.call(document.querySelectorAll('svg'), 0, 30);
+                svgs.forEach(function(svg, idx) {
+                    var markup = svg.outerHTML || '';
+                    if (markup.length < 30) return;
+                    files.push({
+                        id: 'svg:inline:' + idx,
+                        path: 'svg/vector-' + (idx + 1) + '.svg',
+                        name: 'vector-' + (idx + 1) + '.svg',
+                        kind: 'SVG',
+                        url: '',
+                        isInline: true,
+                        inlineIndex: idx,
+                        sizeBytes: markup.length,
+                        isLoaded: true,
+                        content: markup.slice(0, 60000)
+                    });
                 });
 
                 // 4. Manifest / JSON API resources
@@ -184,23 +229,29 @@ object SiteCodebaseEngine {
                     });
                 });
 
-                // 5. Images / Fonts / Media assets
-                var assetEls = Array.prototype.slice.call(document.querySelectorAll('img[src], video[src], video source[src], audio[src], link[rel*="icon"][href]'), 0, 80);
+                // 5. Images / Fonts / Media / Wasm / XML feeds
+                var assetEls = Array.prototype.slice.call(document.querySelectorAll('img[src], video[src], video source[src], audio[src], link[rel*="icon"][href], link[type*="xml"][href], link[rel="preload"][href], object[data], embed[src]'), 0, 100);
                 assetEls.forEach(function(el, idx) {
-                    var u = el.currentSrc || el.src || el.href || '';
+                    var u = el.currentSrc || el.src || el.href || el.getAttribute('data') || '';
                     if (!u || u.indexOf('data:') === 0 || !addUniqueUrl(u)) return;
                     var p = pathFromUrl(u, 'assets/asset-' + (idx + 1));
+                    var lowerUrl = u.toLowerCase().split('?')[0];
+                    var kind = lowerUrl.endsWith('.xml') || lowerUrl.endsWith('.rss') || lowerUrl.endsWith('.atom') ? 'XML'
+                        : lowerUrl.endsWith('.svg') ? 'SVG'
+                        : lowerUrl.endsWith('.json') ? 'JSON'
+                        : lowerUrl.endsWith('.wasm') ? 'CUSTOM'
+                        : 'ASSET';
                     files.push({
                         id: 'asset:' + idx,
-                        path: 'assets/' + p,
+                        path: (kind === 'ASSET' ? 'assets/' : '') + p,
                         name: fileNameOf(p, 'asset-' + (idx + 1)),
-                        kind: 'ASSET',
+                        kind: kind,
                         url: u,
                         isInline: false,
                         inlineIndex: -1,
                         sizeBytes: sizeMap[u] || 0,
-                        isLoaded: true,
-                        content: u
+                        isLoaded: kind === 'ASSET',
+                        content: kind === 'ASSET' ? u : ''
                     });
                 });
 
@@ -368,8 +419,8 @@ object SiteCodebaseEngine {
             CodebaseFileKind.JSON -> PageDbEditorJs.prettyPrintJsonIfValid(source)
             CodebaseFileKind.JS -> SiteReverseEngineer.prettifyJs(source)
             CodebaseFileKind.CSS -> prettifyCss(source)
-            CodebaseFileKind.HTML -> prettifyHtml(source)
-            CodebaseFileKind.ASSET -> source
+            CodebaseFileKind.HTML, CodebaseFileKind.SVG, CodebaseFileKind.XML -> prettifyHtml(source)
+            CodebaseFileKind.MARKDOWN, CodebaseFileKind.GLSL, CodebaseFileKind.CUSTOM, CodebaseFileKind.ASSET -> source
         }
     }
 

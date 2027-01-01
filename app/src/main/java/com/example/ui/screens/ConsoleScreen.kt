@@ -29,11 +29,14 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Cookie
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.outlined.UnfoldLess
+import androidx.compose.material.icons.outlined.UnfoldMore
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -64,7 +67,10 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.heightIn
+import com.example.browser.MultiLangCodeInjector
 import com.example.model.BrowserTab
+import com.example.model.ConsoleLanguage
 import com.example.model.ConsoleLevel
 import com.example.model.ConsoleLogEntry
 import com.example.ui.theme.JetBrainsMonoFamily
@@ -79,6 +85,8 @@ fun ConsoleScreen(
     logs: List<ConsoleLogEntry>,
     cookieHeader: String,
     onRunJs: (String) -> Unit,
+    onRunCode: (ConsoleLanguage, String) -> Unit = { _, code -> onRunJs(code) },
+    onOpenCodebase: (() -> Unit)? = null,
     onClearLogs: () -> Unit,
     onCopyLogs: (String) -> Unit,
     onRefreshCookies: () -> String,
@@ -90,6 +98,8 @@ fun ConsoleScreen(
 
     var selectedTabIndex by remember { mutableIntStateOf(0) }
     var filterMode by remember { mutableStateOf("ALL") }
+    var selectedLang by remember { mutableStateOf(ConsoleLanguage.JS) }
+    var expandEditor by remember { mutableStateOf(false) }
     var jsInput by remember { mutableStateOf("") }
     var currentCookies by remember(tab.id, cookieHeader) { mutableStateOf(cookieHeader) }
 
@@ -135,6 +145,18 @@ fun ConsoleScreen(
                     }
                 },
                 actions = {
+                    if (onOpenCodebase != null && !tab.isHome) {
+                        IconButton(
+                            onClick = onOpenCodebase,
+                            modifier = Modifier.testTag("console_open_codebase_button"),
+                        ) {
+                            Icon(
+                                Icons.Outlined.Code,
+                                contentDescription = "Open full site codebase files",
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
                     if (selectedTabIndex == 0) {
                         IconButton(
                             onClick = {
@@ -166,7 +188,9 @@ fun ConsoleScreen(
         },
         bottomBar = {
             if (selectedTabIndex == 0) {
-                val quickSnippets = listOf("document.title", "location.href", "document.links.length", "document.scripts.length")
+                val quickSnippets = remember(selectedLang) {
+                    MultiLangCodeInjector.quickSnippetsFor(selectedLang)
+                }
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     tonalElevation = 2.dp,
@@ -177,11 +201,35 @@ fun ConsoleScreen(
                 ) {
                     Column {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        // Multi-language mode selector strip
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                                .padding(horizontal = 12.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            ConsoleLanguage.entries.forEach { lang ->
+                                FilterChip(
+                                    selected = selectedLang == lang,
+                                    onClick = { selectedLang = lang },
+                                    label = {
+                                        Text(
+                                            text = lang.label,
+                                            fontFamily = JetBrainsMonoFamily,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("console_lang_${lang.name.lowercase()}"),
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 12.dp, vertical = 4.dp),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             quickSnippets.forEach { snippet ->
@@ -192,10 +240,11 @@ fun ConsoleScreen(
                                     modifier = Modifier.clickable { jsInput = snippet },
                                 ) {
                                     Text(
-                                        text = snippet,
+                                        text = snippet.replace("\n", " ").take(42),
                                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
                                         color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                                     )
                                 }
                             }
@@ -203,34 +252,44 @@ fun ConsoleScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 12.dp, end = 6.dp, bottom = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                                .padding(start = 8.dp, end = 6.dp, bottom = 8.dp),
+                            verticalAlignment = Alignment.Bottom,
                         ) {
+                            IconButton(
+                                onClick = { expandEditor = !expandEditor },
+                                modifier = Modifier.testTag("console_toggle_multiline"),
+                            ) {
+                                Icon(
+                                    imageVector = if (expandEditor) Icons.Outlined.UnfoldLess else Icons.Outlined.UnfoldMore,
+                                    contentDescription = if (expandEditor) "Compact editor" else "Expand multi-line editor",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainer,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(48.dp),
+                                    .heightIn(min = 48.dp, max = if (expandEditor) 180.dp else 64.dp),
                             ) {
                                 Row(
                                     modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(horizontal = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                                    verticalAlignment = if (expandEditor) Alignment.Top else Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     Text(
-                                        text = ">",
-                                        style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMonoFamily),
+                                        text = selectedLang.label,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
                                         color = MaterialTheme.colorScheme.primary,
                                         fontWeight = FontWeight.Bold,
                                     )
                                     Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                                         if (jsInput.isEmpty()) {
                                             Text(
-                                                text = "Evaluate JS in active tab…",
+                                                text = selectedLang.placeholder,
                                                 style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFamily),
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
@@ -238,17 +297,20 @@ fun ConsoleScreen(
                                         BasicTextField(
                                             value = jsInput,
                                             onValueChange = { jsInput = it },
-                                            singleLine = true,
+                                            singleLine = !expandEditor,
+                                            maxLines = if (expandEditor) 8 else 1,
                                             textStyle = MaterialTheme.typography.bodyMedium.copy(
                                                 fontFamily = JetBrainsMonoFamily,
                                                 color = MaterialTheme.colorScheme.onSurface,
                                             ),
                                             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                                            keyboardOptions = KeyboardOptions(
+                                                imeAction = if (expandEditor) ImeAction.Default else ImeAction.Send,
+                                            ),
                                             keyboardActions = KeyboardActions(
                                                 onSend = {
                                                     if (jsInput.isNotBlank()) {
-                                                        onRunJs(jsInput)
+                                                        onRunCode(selectedLang, jsInput)
                                                         jsInput = ""
                                                     }
                                                 },
@@ -264,7 +326,7 @@ fun ConsoleScreen(
                             IconButton(
                                 onClick = {
                                     if (jsInput.isNotBlank()) {
-                                        onRunJs(jsInput)
+                                        onRunCode(selectedLang, jsInput)
                                         jsInput = ""
                                     }
                                 },
@@ -272,7 +334,7 @@ fun ConsoleScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Rounded.Send,
-                                    contentDescription = "Run JavaScript",
+                                    contentDescription = "Run ${selectedLang.label} code",
                                     tint = MaterialTheme.colorScheme.primary,
                                 )
                             }

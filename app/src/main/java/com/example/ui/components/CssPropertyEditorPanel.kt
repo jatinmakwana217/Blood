@@ -56,6 +56,8 @@ import kotlin.math.roundToInt
 internal fun CssPropertyEditorPanel(
     element: SelectedDomElement,
     onApplyCss: (property: String, value: String, recordUndo: Boolean) -> Unit,
+    onCopyRuleCss: (() -> Unit)? = null,
+    onClearSavedCss: (() -> Unit)? = null,
 ) {
     var linkMargins by remember(element.selector) { mutableStateOf(true) }
     var linkPadding by remember(element.selector) { mutableStateOf(true) }
@@ -90,6 +92,165 @@ internal fun CssPropertyEditorPanel(
     )
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // One-Tap Visual Transform Presets
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "Quick Style Presets",
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontFamily = SpaceGroteskFamily,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    val presets = listOf(
+                        "Neon Glow" to listOf("box-shadow" to "0 0 18px #F43F5E", "border-radius" to "12px", "border" to "1px solid #F43F5E"),
+                        "Glass Card" to listOf("background-color" to "rgba(255,255,255,0.12)", "backdrop-filter" to "blur(12px)", "border" to "1px solid rgba(255,255,255,0.22)", "border-radius" to "16px"),
+                        "Big Bold" to listOf("font-size" to "28px", "font-weight" to "800", "letter-spacing" to "-0.5px"),
+                        "Center Flex" to listOf("display" to "flex", "justify-content" to "center", "align-items" to "center", "text-align" to "center"),
+                        "Pill Shape" to listOf("border-radius" to "999px", "padding" to "10px 20px"),
+                        "Full Width" to listOf("width" to "100%", "box-sizing" to "border-box"),
+                        "Deep Shadow" to listOf("box-shadow" to "0 12px 28px rgba(0,0,0,0.45)"),
+                        "Highlight" to listOf("background-color" to "#F43F5E", "color" to "#FFFFFF", "padding" to "4px 8px", "border-radius" to "6px"),
+                    )
+                    presets.forEach { (label, props) ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clickable {
+                                    props.forEach { (p, v) -> onApplyCss(p, v, true) }
+                                }
+                                .testTag("css_preset_${label.lowercase().replace(" ", "_")}"),
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Alignment & Position Controls
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf("left", "center", "right", "justify").forEach { align ->
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clickable { onApplyCss("text-align", align, true) },
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "Align ${align.replaceFirstChar { it.uppercase() }}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
+                                )
+                            }
+                        }
+                    }
+                    listOf("relative", "sticky", "fixed", "static").forEach { pos ->
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clickable { onApplyCss("position", pos, true) },
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "pos:$pos",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (onCopyRuleCss != null || onClearSavedCss != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (onCopyRuleCss != null) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .clickable(onClick = onCopyRuleCss)
+                                    .testTag("css_copy_saved_rule_button"),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "Copy Rule CSS",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    )
+                                }
+                            }
+                        }
+                        if (onClearSavedCss != null) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .clickable(onClick = onClearSavedCss)
+                                    .testTag("css_clear_saved_rule_button"),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "Clear Saved Rule",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Live visual CSS Box Model diagram
         BoxModelDiagram(element = element)
 

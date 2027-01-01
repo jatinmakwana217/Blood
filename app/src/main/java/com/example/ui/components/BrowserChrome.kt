@@ -29,6 +29,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.outlined.Api
 import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Close
@@ -53,6 +54,7 @@ import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Source
+import androidx.compose.material.icons.outlined.Splitscreen
 import androidx.compose.material.icons.outlined.StopCircle
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.Translate
@@ -140,7 +142,7 @@ fun BrowserTopBar(
     }
 
     val quickCmds = listOf(
-        "code", "overrides", "api", "scan", "xray", "db", "adblock", "edit", "allow", "md ", "html ", "json ", "text ", "console", "dl", "speak",
+        "vitals", "grid", "a11y", "viewport", "curl", "split", "tools", "clean", "mute", "code", "overrides", "api", "scan", "xray", "db", "adblock", "edit", "allow", "md ", "html ", "json ", "text ", "console", "dl", "speak",
         "translate", "archive", "zoom 125", "top", "bottom",
         "fullshot", "dup", "reopen", "video", "photo", "file", "pdf", "shot", "incognito", "net",
     )
@@ -624,6 +626,9 @@ fun BrowserMenuSheet(
     onNewIncognitoTab: () -> Unit,
     onOpenFile: () -> Unit,
     onOpenScreen: (AppScreen) -> Unit,
+    isSplitView: Boolean = false,
+    onToggleSplitView: () -> Unit = {},
+    onOpenPageTools: () -> Unit = {},
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -947,6 +952,84 @@ fun BrowserMenuSheet(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "API Tester",
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+
+            // Split View & Page Power Tools Row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (isSplitView) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (isSplitView) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp)
+                        .clickable {
+                            onDismiss()
+                            onToggleSplitView()
+                        }
+                        .testTag("menu_split_view_button"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Splitscreen,
+                            contentDescription = null,
+                            tint = if (isSplitView) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (isSplitView) "Exit Split" else "Split View",
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp)
+                        .clickable {
+                            onDismiss()
+                            onOpenPageTools()
+                        }
+                        .testTag("menu_page_tools_button"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AutoAwesome,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Page Tools",
                             style = MaterialTheme.typography.labelLarge,
                             maxLines = 1,
                         )

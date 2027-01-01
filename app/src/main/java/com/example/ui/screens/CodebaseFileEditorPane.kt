@@ -41,6 +41,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -54,6 +55,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.browser.MultiLangCodeInjector
 import com.example.browser.PageExtractors
 import com.example.browser.SiteCodebaseEngine
 import com.example.model.CodebaseFileEntry
@@ -79,12 +81,19 @@ internal fun CodebaseFileEditorPane(
     }
     var showFind by remember(file.id) { mutableStateOf(false) }
     var findQuery by remember(file.id) { mutableStateOf("") }
+    var replaceQuery by remember(file.id) { mutableStateOf("") }
     var wrapLines by remember { mutableStateOf(true) }
 
     val lineCount = remember(draft) { draft.count { it == '\n' } + 1 }
     val matchCount = remember(draft, findQuery) {
         val q = findQuery.trim()
         if (q.isEmpty()) 0 else draft.split('\n').count { it.contains(q, ignoreCase = true) }
+    }
+    val canRunLive = remember(file.name, file.kind) {
+        MultiLangCodeInjector.isBrowserExecutable(file.name, file.kind)
+    }
+    val runtimeHint = remember(file.name, file.kind) {
+        MultiLangCodeInjector.runtimeLabel(file.name, file.kind)
     }
 
     Column(
@@ -152,10 +161,11 @@ internal fun CodebaseFileEditorPane(
                         } else if (file.sizeBytes > 0) {
                             append(" • ${PageExtractors.formatBytes(file.sizeBytes.toInt())}")
                         }
+                        append(" • $runtimeHint")
                     },
                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -285,7 +295,7 @@ internal fun CodebaseFileEditorPane(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (file.kind != CodebaseFileKind.JSON) {
+                    if (canRunLive) {
                         Button(
                             onClick = { onApplyLive(draft) },
                             modifier = Modifier
@@ -294,7 +304,7 @@ internal fun CodebaseFileEditorPane(
                         ) {
                             Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Apply Live")
+                            Text(if (file.isCreatedLocally) "Inject Live" else "Apply Live")
                         }
                     }
                     if (file.kind == CodebaseFileKind.CSS || file.kind == CodebaseFileKind.JS) {
@@ -361,34 +371,71 @@ internal fun CodebaseFileEditorPane(
                 }
 
                 AnimatedVisibility(visible = showFind) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp)
                             .padding(bottom = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        OutlinedTextField(
-                            value = findQuery,
-                            onValueChange = { findQuery = it },
-                            singleLine = true,
-                            placeholder = { Text("Search inside ${file.name}…") },
-                            trailingIcon = {
-                                if (findQuery.isNotEmpty()) {
-                                    IconButton(onClick = { findQuery = "" }) {
-                                        Icon(Icons.Outlined.Close, contentDescription = "Clear search")
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedTextField(
+                                value = findQuery,
+                                onValueChange = { findQuery = it },
+                                singleLine = true,
+                                placeholder = { Text("Find inside ${file.name}…") },
+                                trailingIcon = {
+                                    if (findQuery.isNotEmpty()) {
+                                        IconButton(onClick = { findQuery = "" }) {
+                                            Icon(Icons.Outlined.Close, contentDescription = "Clear search")
+                                        }
                                     }
-                                }
-                            },
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (findQuery.isNotBlank()) {
-                            Text(
-                                text = "$matchCount line(s)",
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
-                                color = MaterialTheme.colorScheme.primary,
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("codebase_find_input"),
                             )
+                            if (findQuery.isNotBlank()) {
+                                Text(
+                                    text = "$matchCount line(s)",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedTextField(
+                                value = replaceQuery,
+                                onValueChange = { replaceQuery = it },
+                                singleLine = true,
+                                placeholder = { Text("Replace with…") },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("codebase_replace_input"),
+                            )
+                            FilledTonalButton(
+                                onClick = {
+                                    if (findQuery.isNotEmpty()) {
+                                        val updated = draft.replace(findQuery, replaceQuery, ignoreCase = false)
+                                        draft = updated
+                                        onUpdateDraft(updated)
+                                    }
+                                },
+                                enabled = findQuery.isNotEmpty(),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("codebase_replace_all_button"),
+                            ) {
+                                Text("Replace All")
+                            }
                         }
                     }
                 }
@@ -428,7 +475,7 @@ internal fun CodebaseFileEditorPane(
                     }
                 }
 
-                // Editable Code Surface
+                // Editable Code Surface with synchronized line numbers gutter
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerLowest,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -441,33 +488,61 @@ internal fun CodebaseFileEditorPane(
                 ) {
                     val vScroll = rememberScrollState()
                     val hScroll = rememberScrollState()
-                    val editorModifier = if (wrapLines) {
-                        Modifier
-                            .fillMaxSize()
-                            .verticalScroll(vScroll)
-                            .padding(12.dp)
-                    } else {
-                        Modifier
-                            .fillMaxSize()
-                            .verticalScroll(vScroll)
-                            .horizontalScroll(hScroll)
-                            .padding(12.dp)
+                    val lineNumbersText = remember(lineCount) {
+                        if (lineCount <= 2500) {
+                            (1..lineCount).joinToString("\n")
+                        } else {
+                            (1..2500).joinToString("\n") + "\n…"
+                        }
                     }
-                    BasicTextField(
-                        value = draft,
-                        onValueChange = {
-                            draft = it
-                            onUpdateDraft(it)
-                        },
-                        textStyle = MaterialTheme.typography.bodySmall.copy(
-                            fontFamily = JetBrainsMonoFamily,
-                            fontSize = 12.sp,
-                            lineHeight = 18.sp,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        ),
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        modifier = editorModifier.testTag("codebase_editor_textfield"),
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(vScroll),
+                    ) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        ) {
+                            Text(
+                                text = lineNumbersText,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontSize = 12.sp,
+                                    lineHeight = 18.sp,
+                                ),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                modifier = Modifier.padding(start = 8.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+                            )
+                        }
+                        VerticalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                        )
+                        val editorModifier = if (wrapLines) {
+                            Modifier
+                                .weight(1f)
+                                .padding(12.dp)
+                        } else {
+                            Modifier
+                                .weight(1f)
+                                .horizontalScroll(hScroll)
+                                .padding(12.dp)
+                        }
+                        BasicTextField(
+                            value = draft,
+                            onValueChange = {
+                                draft = it
+                                onUpdateDraft(it)
+                            },
+                            textStyle = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = JetBrainsMonoFamily,
+                                fontSize = 12.sp,
+                                lineHeight = 18.sp,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            ),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            modifier = editorModifier.testTag("codebase_editor_textfield"),
+                        )
+                    }
                 }
             }
         }
